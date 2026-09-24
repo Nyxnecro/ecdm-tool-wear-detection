@@ -33,7 +33,7 @@ interface LiveInspectionConsoleProps {
 }
 
 export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ onAnalysisUpdate }) => {
-  // File upload state - Starts in RAW UNTRAINED STANDBY state awaiting teacher micrographs
+  // File upload state - Starts in RAW UNTRAINED STANDBY state awaiting experimental micrographs
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>('No micrograph loaded');
   const [fileResolution, setFileResolution] = useState<string>('--');
@@ -52,7 +52,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
   const [trainingProgress, setTrainingProgress] = useState<number>(0);
   const [trainingNotice, setTrainingNotice] = useState<string | null>(null);
 
-  // Dynamic self-calibrating model metrics that update when trained on teacher's image dataset
+  // Dynamic self-calibrating model metrics that update when trained on experimental image dataset
   const dynamicR2 = useMemo(() => {
     if (trainedImagesCount === 0) return '0.000'; // Raw untrained model baseline
     if (trainedImagesCount === 1) return '0.745';
@@ -175,7 +175,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     dynamicRmse, dynamicAccuracy, trainedImagesCount, onAnalysisUpdate
   ]);
 
-  // Model Training on Teacher's Lab Micrograph
+  // Model Training on Experimental Laboratory Micrograph
   const triggerModelTraining = useCallback((imgName: string, calculatedWear: number) => {
     setIsTraining(true);
     setTrainingProgress(20);
@@ -233,7 +233,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     }, 500);
   }, []);
 
-  // Reset model to untrained state (so user can demonstrate training from scratch to teacher)
+  // Reset model to untrained state (so user can demonstrate calibration from scratch)
   const resetToUntrained = useCallback(async () => {
     setTrainedImagesCount(0);
     if (backendStatus.connected) {
@@ -243,7 +243,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
         console.warn('Backend reset call error', err);
       }
     }
-    setTrainingNotice('Model reset to raw untrained baseline state (0 images trained). Ready for teacher dataset ingestion.');
+    setTrainingNotice('Model reset to raw untrained baseline state (0 images trained). Ready for experimental dataset ingestion.');
     setTimeout(() => setTrainingNotice(null), 5000);
   }, [backendStatus.connected]);
 
@@ -838,7 +838,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     }
   };
 
-  // Ingest batch of teacher micrographs
+  // Ingest batch of laboratory micrographs
   const handleBatchFileUpload = (files: File[]) => {
     if (files.length === 0) return;
     const first = files[0];
@@ -852,7 +852,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
 
       setIsTraining(true);
       setTrainingProgress(25);
-      setTrainingStepText(`Batch ingesting ${files.length} teacher micrographs...`);
+      setTrainingStepText(`Batch ingesting ${files.length} laboratory micrographs...`);
 
       // If decoupled Python backend is connected, run real server-side OpenCV + Regressor training
       if (backendStatus.connected) {
@@ -876,7 +876,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
             setTrainingStepText(`Backend calibration complete! ${res.ingested_count || files.length} specimens ingested.`);
             setTrainedImagesCount(prev => prev + (res.ingested_count || files.length));
             setIsTraining(false);
-            setTrainingNotice(`Model trained on Python backend with ${files.length} teacher micrographs!`);
+            setTrainingNotice(`Model trained on Python backend with ${files.length} laboratory micrographs!`);
 
             setTimeout(() => setTrainingNotice(null), 6000);
           }, 400);
@@ -900,7 +900,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
             setTrainingStepText(`Training complete! ${files.length} specimens ingested.`);
             setTrainedImagesCount(prev => prev + files.length);
             setIsTraining(false);
-            setTrainingNotice(`Successfully calibrated wear model on ${files.length} teacher micrographs!`);
+            setTrainingNotice(`Successfully calibrated wear model on ${files.length} laboratory micrographs!`);
 
             setTimeout(() => setTrainingNotice(null), 6000);
           }, 600);
@@ -1002,7 +1002,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               <Upload className="w-4 h-4" />
             </div>
             <p className="font-display font-medium text-white text-sm sm:text-base mb-1">
-              Ingest teacher's laboratory micrographs (Single or Batch)
+              Ingest Experimental Laboratory Micrographs (Single or Batch)
             </p>
             <p className="font-mono text-[11px] text-neutral-400">
               Supports SEM, toolmaker's microscope, and optical photos (PNG, JPG, TIFF, BMP)
@@ -1042,7 +1042,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               </div>
 
               <p className="text-[10px] text-neutral-400 leading-relaxed border-t border-white/[0.06] pt-2">
-                Drop your faculty's experimental micrograph folder or select single/multiple tool specimens to train the wear regression network live.
+                Drop experimental laboratory micrograph folder or select single/multiple tool specimens to train the wear regression network live.
               </p>
             </div>
 
@@ -1411,7 +1411,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
         </div>
 
         {/* ========================================================================= */}
-        {/* MODEL TRAINING ON TEACHER'S IMAGE DATASET */}
+        {/* MODEL TRAINING & EXPERIMENTAL DATASET CALIBRATION */}
         {/* ========================================================================= */}
         <div className="p-5 border border-white/[0.12] bg-[#0c0c0e] rounded-none mb-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/[0.08] pb-4 mb-4">
@@ -1420,7 +1420,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="font-display font-medium text-white text-sm sm:text-base">
-                    Model Training on Teacher's Image Dataset
+                    Supervised Model Training &amp; Dataset Calibration
                   </h4>
                   <span 
                     className={`v-chip py-0.5 px-2 text-[10px] font-mono font-medium rounded-none border ${
@@ -1450,7 +1450,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                 </div>
                 <p className="font-mono text-[11px] text-neutral-400">
                   {trainedImagesCount === 0 
-                    ? "Model is currently uncalibrated. Ingest your teacher's laboratory micrographs below to train the wear regression network."
+                    ? "Model is currently uncalibrated. Ingest experimental laboratory micrographs below to train the wear regression network."
                     : `Active model fine-tuned on ${trainedImagesCount} laboratory electrode micrographs.`}
                 </p>
               </div>
@@ -1473,7 +1473,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                   type="button"
                   onClick={resetToUntrained}
                   className="px-2.5 py-1.5 font-mono text-[11px] uppercase border border-white/20 bg-black/40 hover:bg-white/10 text-neutral-400 hover:text-white transition-all"
-                  title="Reset to 0 samples to demonstrate training from scratch to your teacher"
+                  title="Reset to 0 samples to calibrate from scratch"
                 >
                   ↺ Reset Untrained
                 </button>
@@ -1495,9 +1495,9 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                 disabled={isTraining}
                 onClick={() => batchInputRef.current?.click()}
                 className="px-3 py-1.5 font-mono text-xs uppercase border border-accent/40 bg-accent/15 hover:bg-accent/25 text-accent transition-all flex items-center gap-1.5"
-                title="Select multiple micrograph files from your teacher's dataset folder"
+                title="Select multiple micrograph files from experimental dataset folder"
               >
-                <span>📁 Ingest Teacher Dataset (Batch)</span>
+                <span>📁 Ingest Experimental Dataset (Batch)</span>
               </button>
 
               {/* Quick Batch Simulation button for rapid demonstration */}
@@ -1634,7 +1634,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
           {trainedImagesCount === 0 && !isTraining && (
             <div className="p-3 bg-amber-500/10 border border-amber-500/25 text-amber-300/90 font-mono text-xs flex items-center justify-between gap-3 mb-2">
               <span>
-                💡 <b>Raw Untrained Model:</b> Currently in uncalibrated baseline state (0 images trained). Ingest your teacher's laboratory micrographs above or click "Ingest Teacher Dataset (Batch)" to train the wear models.
+                💡 <b>Raw Untrained Model:</b> Currently in uncalibrated baseline state (0 images trained). Ingest experimental laboratory micrographs above or click "Ingest Experimental Dataset (Batch)" to train the wear models.
               </span>
             </div>
           )}

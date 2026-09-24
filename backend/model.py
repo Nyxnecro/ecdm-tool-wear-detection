@@ -1,6 +1,6 @@
 """
 model.py — Machine Learning Wear Metrology Core for ECDM Tool Electrodes
-Supports initial raw untrained state and incremental training on teacher's image dataset.
+Supports initial raw untrained state and incremental training on experimental image dataset.
 """
 
 from typing import Dict, Any, List, Optional

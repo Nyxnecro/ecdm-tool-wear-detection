@@ -16,7 +16,7 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
   // Student Project Metadata
   const [studentName, setStudentName] = useState<string>('Student Researcher / Team 04');
   const [rollNumber, setRollNumber] = useState<string>('ME-2026-ECDM-042');
-  const [projectGuide, setProjectGuide] = useState<string>('Dr. Faculty Guide / Project Advisor');
+  const [projectGuide, setProjectGuide] = useState<string>('Project Guide / Faculty Advisor');
   const [department, setDepartment] = useState<string>('Department of Mechanical Engineering');
   const [reportId, setReportId] = useState<string>(`ECDM-PROJ-${new Date().getFullYear()}-042`);
   const [customObservations, setCustomObservations] = useState<string>('');

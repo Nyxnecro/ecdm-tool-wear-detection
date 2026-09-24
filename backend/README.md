@@ -45,7 +45,7 @@ Once running:
 |---|---|---|
 | `GET` | `/api/status` | Returns backend health, model state ($R^2$, RMSE, accuracy), and dataset size |
 | `POST` | `/api/analyze` | Ingests micrograph image + machine parameters, runs OpenCV DIP + ML wear inference |
-| `POST` | `/api/train` | Ingests batch of teacher micrographs, fits gradient boosted regressor, updates weights |
+| `POST` | `/api/train` | Ingests batch of experimental micrographs, fits gradient boosted regressor, updates weights |
 | `POST` | `/api/train_simulated` | Rapidly simulates batch ingestion of $N$ specimens for defense demonstrations |
 | `POST` | `/api/reset` | Resets model to raw untrained baseline ($0$ images trained) |
 

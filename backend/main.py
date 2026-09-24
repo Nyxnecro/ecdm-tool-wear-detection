@@ -111,7 +111,7 @@ async def train_on_micrographs(
     machining_time: float = Form(25.0),
 ):
     """
-    Train / calibrate the wear regression model on one or more teacher laboratory micrographs.
+    Train / calibrate the wear regression model on one or more experimental laboratory micrographs.
     """
     if not files:
         raise HTTPException(status_code=400, detail="No micrograph files provided.")
