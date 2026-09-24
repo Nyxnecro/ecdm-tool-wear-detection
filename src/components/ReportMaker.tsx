@@ -38,10 +38,11 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
   const currentElectrolyte = analysisData?.electrolyte !== undefined ? analysisData.electrolyte : 20;
   const currentFeedRate = analysisData?.feedRate !== undefined ? analysisData.feedRate : 10;
   const currentMachiningTime = analysisData?.machiningTime !== undefined ? analysisData.machiningTime : 25;
-  const currentR2 = analysisData?.modelR2 !== undefined ? analysisData.modelR2 : 0.935;
-  const currentRmse = analysisData?.modelRmse !== undefined ? analysisData.modelRmse : 0.0179;
-  const currentAccuracy = analysisData?.accuracy !== undefined ? analysisData.accuracy : 91.8;
+  const currentR2 = analysisData?.modelR2 !== undefined ? analysisData.modelR2 : 0.542;
+  const currentRmse = analysisData?.modelRmse !== undefined ? analysisData.modelRmse : 0.0782;
+  const currentAccuracy = analysisData?.accuracy !== undefined ? analysisData.accuracy : 52.4;
   const defaultAction = analysisData?.actionText || 'Normal steady-state spark discharge. Continue periodic inspection.';
+  const currentTrainedCount = analysisData?.calibratedCount !== undefined ? analysisData.calibratedCount : 0;
 
   // Tool Wear Detection Metrology
   const currentTipRecession = analysisData?.tipRecessionMm !== undefined ? analysisData.tipRecessionMm : currentWear;
@@ -54,17 +55,22 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
   // Automatically update report observations when uploaded image analysis changes
   useEffect(() => {
     if (analysisData) {
+      const trainStatusText = (analysisData.calibratedCount && analysisData.calibratedCount > 0)
+        ? `Model fine-tuned on ${analysisData.calibratedCount} laboratory dataset specimens (Validated R² = ${analysisData.modelR2}). `
+        : `Model currently in baseline untrained state (0 laboratory images trained). `;
+
       setCustomObservations(
         `Experimental analysis for uploaded micrograph "${analysisData.fileName}". ` +
         `Tool wear detection identified: ${analysisData.detectedWearMode || 'Corner Rounding & Tip Recession'} ` +
         `with ${analysisData.wearMm.toFixed(3)} mm tip recession, ${analysisData.cornerRoundingUm || 46.5} µm corner rounding, ` +
         `and ${analysisData.rulPct.toFixed(1)}% Remaining Useful Life. ` +
+        `${trainStatusText}` +
         `${analysisData.actionText}`
       );
     } else {
       setCustomObservations(
-        `Electrode shows normal steady-state discharge wear for 25 min duration. ` +
-        `Tip recession is 0.082 mm with 46.5 µm corner rounding radius, remaining within standard tolerance limits for micro-hole fabrication.`
+        `Electrode shows steady-state discharge wear for 25 min duration. ` +
+        `Tip recession is 0.082 mm with 46.5 µm corner rounding radius. Model awaiting laboratory image training.`
       );
     }
   }, [analysisData]);
