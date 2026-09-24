@@ -1,0 +1,230 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== Geist Mono (loaded from CDN fallback) ===== */
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('https://cdn.jsdelivr.net/npm/geist@1.2.0/dist/fonts/geist-mono/GeistMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('https://cdn.jsdelivr.net/npm/geist@1.2.0/dist/fonts/geist-mono/GeistMono-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ===== Inter Display alias ===== */
+@font-face {
+  font-family: 'Inter Display';
+  src: local('Inter');
+  font-display: swap;
+}
+
+/* ===== Base Reset ===== */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background-color: #000;
+  color: #fff;
+  overflow-x: hidden;
+}
+
+/* ===== Design System Utilities ===== */
+@layer components {
+  /* Square brutalist button */
+  .btn-square {
+    @apply inline-flex items-center gap-2 bg-cta text-cta-text font-medium
+           rounded-square px-4 py-2 text-sm transition-all duration-200;
+  }
+  .btn-square:hover {
+    @apply opacity-90;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.3);
+  }
+
+  /* Ghost button */
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 bg-transparent text-white/70
+           border border-white/15 rounded-square px-4 py-2 text-sm
+           transition-all duration-200;
+  }
+  .btn-ghost:hover {
+    @apply text-white border-white/30;
+  }
+
+  /* Status chip pill */
+  .v-chip {
+    @apply inline-flex items-center gap-1.5 bg-chip rounded-pill
+           px-2.5 py-1 font-mono text-xs text-muted;
+  }
+  .v-chip-dot {
+    @apply w-1.5 h-1.5 rounded-full flex-shrink-0;
+  }
+
+  /* Card container */
+  .tech-card {
+    @apply bg-card rounded-xl border border-white/[0.145] overflow-hidden;
+  }
+
+  /* Section label */
+  .section-label {
+    @apply font-mono text-xs text-muted uppercase tracking-widest;
+  }
+
+  /* Headline fluid */
+  .headline-fluid {
+    font-family: 'Inter Display', 'Inter', system-ui, sans-serif;
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 1.16;
+    font-size: clamp(1.6rem, 3.2vw, 2.4rem);
+  }
+
+  /* Metric number */
+  .metric-value {
+    font-family: 'Geist Mono', 'JetBrains Mono', monospace;
+    font-size: 2.75rem;
+    font-weight: 400;
+    letter-spacing: -0.05em;
+    line-height: 1;
+  }
+
+  /* Scrim gradient overlay */
+  .scrim {
+    background: linear-gradient(
+      to top,
+      rgba(0, 0, 0, 0.76) 0%,
+      rgba(0, 0, 0, 0) 93.785%
+    );
+  }
+}
+
+/* ===== Scrollbar ===== */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0a0a;
+}
+::-webkit-scrollbar-thumb {
+  background: #333;
+  border-radius: 3px;
+}
+
+/* ===== Selection ===== */
+::selection {
+  background: #52a8ff33;
+  color: #fff;
+}
+
+/* ===== Print Styling (Strict Report Page Isolation) ===== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm 12mm;
+  }
+
+  /* Reset document flow and hide entire page content */
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    height: auto !important;
+    min-height: 100% !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  /* Expose ONLY the student laboratory inspection document */
+  #printable-report-document,
+  #printable-report-document * {
+    visibility: visible !important;
+  }
+
+  #printable-report-document {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 24px 28px !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 1.5px solid #9ca3af !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  /* Clean up dark elements to high-contrast paper print styling */
+  #printable-report-document .text-white {
+    color: #111827 !important;
+  }
+  #printable-report-document .text-neutral-400,
+  #printable-report-document .text-white\/70,
+  #printable-report-document .text-white\/60,
+  #printable-report-document .text-neutral-300,
+  #printable-report-document .text-neutral-200 {
+    color: #4b5563 !important;
+  }
+  #printable-report-document .text-accent {
+    color: #2563eb !important;
+  }
+  #printable-report-document .bg-black\/70,
+  #printable-report-document .bg-black\/60,
+  #printable-report-document .bg-black\/80,
+  #printable-report-document .bg-black\/50,
+  #printable-report-document .bg-black\/40,
+  #printable-report-document .bg-\[\#0c0c0e\],
+  #printable-report-document .bg-black {
+    background-color: #f9fafb !important;
+  }
+  #printable-report-document .border-white\/\[0\.15\],
+  #printable-report-document .border-white\/\[0\.12\],
+  #printable-report-document .border-white\/\[0\.1\],
+  #printable-report-document .border-white\/\[0\.08\],
+  #printable-report-document .border-white\/20 {
+    border-color: #d1d5db !important;
+  }
+  #printable-report-document .bg-white\/\[0\.08\],
+  #printable-report-document .bg-white\/\[0\.04\] {
+    background-color: #e5e7eb !important;
+  }
+  #printable-report-document .v-chip {
+    background-color: #f3f4f6 !important;
+    border: 1px solid #9ca3af !important;
+    color: #111827 !important;
+  }
+  #printable-report-document img {
+    border: 1px solid #9ca3af !important;
+  }
+
+  /* Hide interactive controls in print */
+  button, input, textarea, .print\:hidden, .no-print {
+    display: none !important;
+  }
+}
+
