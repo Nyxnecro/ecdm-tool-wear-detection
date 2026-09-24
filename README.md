@@ -79,32 +79,40 @@ This project delivers an automated computer-vision and machine-learning solution
 
 ## 🚀 Quick Start (Local Setup)
 
-### Prerequisites
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
-- `npm` or `yarn`
+The system features a **decoupled architecture** for maximum stability:
+- **Frontend**: High-speed React + TypeScript Single Page App (can run standalone anywhere or on Vercel).
+- **Backend**: Isolated Python FastAPI microservice with OpenCV and Scikit-Learn / XGBoost regressor.
 
-### 1. Clone the repository
+### 1. Run Frontend (React + Vite)
 ```bash
-git clone https://github.com/Nyxnecro/ecdm-tool-wear-detection.git
-cd ecdm-tool-wear-detection
-```
-
-### 2. Install dependencies
-```bash
+# In repository root:
 npm install
-```
-
-### 3. Start development server
-```bash
 npm run dev
 ```
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-### 4. Build for production
-```bash
-npm run build
+### 2. Run Backend (Optional / Recommended for Heavy Dataset Training)
+```powershell
+# In backend folder:
+cd backend
+.\run.bat
 ```
-The optimized production bundle will be generated in the `dist/` directory.
+Or manually:
+```bash
+cd backend
+python -m venv venv
+# On Windows:
+.\venv\Scripts\activate
+# On Linux/macOS:
+source venv/bin/activate
+
+pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
+```
+- **API Status**: [http://localhost:8000/api/status](http://localhost:8000/api/status)
+- **Interactive Swagger Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+*Note: If the Python backend is not running, the frontend automatically functions in **Standalone Mode** using its built-in HTML5 Canvas DIP engine and client ML models with zero downtime.*
 
 ---
 
@@ -112,9 +120,16 @@ The optimized production bundle will be generated in the `dist/` directory.
 
 ```text
 ecdm-tool-wear-detection/
+├── backend/                         # Decoupled Python ML & Metrology Microservice
+│   ├── main.py                      # FastAPI REST Endpoints (CORS enabled)
+│   ├── model.py                     # ECDMToolWearModel (Gradient Boosting Regressor)
+│   ├── image_processor.py           # OpenCV DIP algorithms (tip loss, corner rounding)
+│   ├── requirements.txt             # Python dependencies
+│   ├── run.bat                      # 1-Click Windows execution script
+│   └── README.md                    # Backend documentation & cloud deployment guide
 ├── public/
-│   ├── images/              # Reference electrode micrographs (Fresh, Normal, Critical)
-│   └── plots/               # ML validation plots (Confusion matrices, Feature importance, R²)
+│   ├── images/                      # Reference electrode micrographs (Fresh, Normal, Critical)
+│   └── plots/                       # ML validation plots (Confusion matrices, Feature importance, R²)
 ├── src/
 │   ├── components/
 │   │   ├── Header.tsx               # Navigation bar & status indicators
@@ -125,6 +140,8 @@ ecdm-tool-wear-detection/
 │   │   ├── BentoGrid.tsx            # Wear stage matrix & clustering analysis
 │   │   ├── MetricsGrid.tsx          # Validated model metrics (R², RMSE, Accuracy)
 │   │   └── Footer.tsx               # Project documentation & citations
+│   ├── services/
+│   │   └── api.ts                   # Decoupled Metrology API client with auto-fallback
 │   ├── types/
 │   │   └── analysis.ts              # Shared reactive analysis data interface
 │   ├── App.tsx                      # Root application & state coordination

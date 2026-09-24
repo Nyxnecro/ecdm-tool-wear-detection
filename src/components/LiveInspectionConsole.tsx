@@ -2,11 +2,11 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { 
   Upload, Camera, Image as ImageIcon, Sliders, AlertTriangle, 
   CheckCircle2, RefreshCw, Zap, Download, Eye, Sparkles, Activity, Layers, ArrowUpRight,
-  Crosshair, Target
+  Crosshair, Target, Server, Terminal
 } from 'lucide-react';
 
-
 import { ActiveAnalysisData } from '@/types/analysis';
+import { metrologyApi, BackendStatus } from '@/services/api';
 
 interface MetricState {
   edgeDensity: number;
@@ -89,6 +89,32 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
   const contourCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const batchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Decoupled Backend Service State
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>({ connected: false });
+  const [backendUrl, setBackendUrl] = useState<string>(metrologyApi.getBaseUrl());
+  const [showBackendConfig, setShowBackendConfig] = useState<boolean>(false);
+  const [isCheckingBackend, setIsCheckingBackend] = useState<boolean>(false);
+
+  // Background health check to detect local or remote Python FastAPI backend
+  useEffect(() => {
+    let isMounted = true;
+    const checkStatus = async () => {
+      const status = await metrologyApi.checkHealth();
+      if (isMounted) {
+        setBackendStatus(status);
+        if (status.connected && status.trained_count !== undefined && status.trained_count > 0) {
+          setTrainedImagesCount(status.trained_count);
+        }
+      }
+    };
+    checkStatus();
+    const interval = setInterval(checkStatus, 15000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Diagnostic Metrics - Starts at standby baseline
   const [metrics, setMetrics] = useState<MetricState>({
@@ -208,11 +234,18 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
   }, []);
 
   // Reset model to untrained state (so user can demonstrate training from scratch to teacher)
-  const resetToUntrained = useCallback(() => {
+  const resetToUntrained = useCallback(async () => {
     setTrainedImagesCount(0);
+    if (backendStatus.connected) {
+      try {
+        await metrologyApi.resetModel();
+      } catch (err) {
+        console.warn('Backend reset call error', err);
+      }
+    }
     setTrainingNotice('Model reset to raw untrained baseline state (0 images trained). Ready for teacher dataset ingestion.');
     setTimeout(() => setTrainingNotice(null), 5000);
-  }, []);
+  }, [backendStatus.connected]);
 
   // --- Real HTML5 Canvas Digital Image Processing Engine ---
   const processImageOnCanvases = useCallback((src: string, threshold = cannyThreshold, mode = morphologyMode, triggerAutoCalibrate = false, name = fileName) => {
@@ -812,7 +845,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     setFileName(first.name);
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const src = event.target?.result as string;
       setImageSrc(src);
       processImageOnCanvases(src, cannyThreshold, morphologyMode, false, first.name);
@@ -821,6 +854,39 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
       setTrainingProgress(25);
       setTrainingStepText(`Batch ingesting ${files.length} teacher micrographs...`);
 
+      // If decoupled Python backend is connected, run real server-side OpenCV + Regressor training
+      if (backendStatus.connected) {
+        try {
+          setTrainingProgress(45);
+          setTrainingStepText(`Sending ${files.length} micrographs to Python FastAPI backend...`);
+          const res = await metrologyApi.trainOnBatch(files, {
+            voltage,
+            dutyCycle,
+            pulseOn,
+            electrolyte,
+            feedRate,
+            machiningTime,
+          });
+
+          setTrainingProgress(85);
+          setTrainingStepText('FastAPI server fitted Gradient Boosted trees on dataset.');
+
+          setTimeout(() => {
+            setTrainingProgress(100);
+            setTrainingStepText(`Backend calibration complete! ${res.ingested_count || files.length} specimens ingested.`);
+            setTrainedImagesCount(prev => prev + (res.ingested_count || files.length));
+            setIsTraining(false);
+            setTrainingNotice(`Model trained on Python backend with ${files.length} teacher micrographs!`);
+
+            setTimeout(() => setTrainingNotice(null), 6000);
+          }, 400);
+          return;
+        } catch (err) {
+          console.warn('Backend batch train failed, continuing with client-side engine', err);
+        }
+      }
+
+      // Standalone client-side fallback
       setTimeout(() => {
         setTrainingProgress(55);
         setTrainingStepText(`Extracting tip recession & edge wear across ${files.length} specimens...`);
@@ -1365,6 +1431,22 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                   >
                     {trainedImagesCount === 0 ? 'STATUS: RAW UNTRAINED MODEL' : `STATUS: TRAINED (${trainedImagesCount} SAMPLES)`}
                   </span>
+
+                  {/* Decoupled Backend Service Status Badge */}
+                  <button
+                    type="button"
+                    onClick={() => setShowBackendConfig(prev => !prev)}
+                    className={`v-chip py-0.5 px-2 text-[10px] font-mono font-medium rounded-none border flex items-center gap-1.5 transition-all ${
+                      backendStatus.connected
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
+                        : 'border-white/10 bg-white/[0.04] text-neutral-400 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title="Click to configure Python Backend Architecture"
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${backendStatus.connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                    <span>{backendStatus.connected ? 'BACKEND: ACTIVE (Python FastAPI + OpenCV)' : 'BACKEND: STANDALONE MODE (In-Browser Engine)'}</span>
+                    <Server size={10} className="ml-0.5 opacity-70" />
+                  </button>
                 </div>
                 <p className="font-mono text-[11px] text-neutral-400">
                   {trainedImagesCount === 0 
@@ -1443,6 +1525,63 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               </button>
             </div>
           </div>
+
+          {/* Decoupled Backend Architecture Information Drawer */}
+          {showBackendConfig && (
+            <div className="p-4 bg-black/80 border border-white/[0.12] mb-4 font-mono text-xs">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-2 mb-3">
+                <span className="text-white font-medium flex items-center gap-2">
+                  <Server size={13} className="text-accent" />
+                  <span>DECOUPLED BACKEND ARCHITECTURE CONFIGURATION</span>
+                </span>
+                <span className={`text-[10px] px-2 py-0.5 ${backendStatus.connected ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'}`}>
+                  {backendStatus.connected ? '● LIVE FASTAPI ACTIVE' : '○ STANDALONE MODE (RESILIENT)'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10.5px] text-neutral-400 block mb-1">
+                    Python FastAPI Backend Endpoint URL:
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={backendUrl}
+                      onChange={(e) => setBackendUrl(e.target.value)}
+                      placeholder="http://localhost:8000"
+                      className="flex-1 bg-black border border-white/20 p-1.5 text-xs text-white rounded-none focus:outline-none focus:border-accent"
+                    />
+                    <button
+                      type="button"
+                      disabled={isCheckingBackend}
+                      onClick={async () => {
+                        setIsCheckingBackend(true);
+                        metrologyApi.setBaseUrl(backendUrl);
+                        const s = await metrologyApi.checkHealth();
+                        setBackendStatus(s);
+                        setIsCheckingBackend(false);
+                      }}
+                      className="px-2.5 py-1.5 bg-accent/20 border border-accent/40 text-accent hover:bg-accent/30 text-xs uppercase"
+                    >
+                      {isCheckingBackend ? 'Pinging...' : 'Connect'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-neutral-400 leading-relaxed">
+                  <span className="text-white font-medium block mb-1">How to Launch Python Backend:</span>
+                  <div className="flex items-center gap-1.5 text-accent bg-black/60 p-1 border border-white/10 text-[10.5px]">
+                    <Terminal size={12} />
+                    <code>cd backend ; .\run.bat</code>
+                  </div>
+                  <p className="mt-1 text-[10px] text-neutral-400">
+                    Runs an isolated FastAPI service with OpenCV &amp; Scikit-Learn regressor. If stopped, frontend automatically operates independently in standalone mode without any downtime.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Real-Time Model Accuracy Telemetry Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs mb-3">
