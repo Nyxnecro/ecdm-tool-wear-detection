@@ -78,16 +78,16 @@ export const Hero: React.FC = () => {
           {/* Status Pills */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="v-chip text-[10.5px] border border-white/[0.08] bg-[#0c0c0e]">
-              <span className="v-chip-dot bg-[#62c073]" />
-              <span>XGBOOST R² = 0.935</span>
-            </div>
-            <div className="v-chip text-[10.5px] border border-white/[0.08] bg-[#0c0c0e]">
-              <span className="v-chip-dot bg-[#62c073]" />
-              <span>MODEL ACCURACY = 91.8%</span>
+              <span className="v-chip-dot bg-amber-400" />
+              <span>RAW METROLOGY CORE READY</span>
             </div>
             <div className="v-chip text-[10.5px] border border-white/[0.08] bg-[#0c0c0e]">
               <span className="v-chip-dot bg-[#52a8ff]" />
-              <span>LIVE MODEL READY</span>
+              <span>ALGORITHM: XGBOOST REGRESSOR</span>
+            </div>
+            <div className="v-chip text-[10.5px] border border-white/[0.08] bg-[#0c0c0e]">
+              <span className="v-chip-dot bg-[#62c073]" />
+              <span>SUB-MICRON RESOLUTION</span>
             </div>
           </div>
         </motion.div>
@@ -104,11 +104,11 @@ export const Hero: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
                 <span className="font-mono text-[11px] text-white font-medium uppercase tracking-wider group-hover:text-accent transition-colors">
-                  Tool Wear Stages
+                  Metrology Classification
                 </span>
               </div>
               <div className="flex items-center gap-1.5 font-mono text-[10px] text-accent font-medium">
-                <span>VIEW SAMPLES</span>
+                <span>INSPECT ENGINE</span>
                 <ArrowUpRight size={12} className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
               </div>
             </a>

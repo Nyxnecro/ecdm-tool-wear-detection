@@ -1,5 +1,5 @@
 export interface ActiveAnalysisData {
-  imageSrc: string;
+  imageSrc?: string | null;
   fileName: string;
   fileResolution: string;
   wearMm: number;
@@ -17,9 +17,9 @@ export interface ActiveAnalysisData {
   electrolyte: number;
   feedRate: number;
   machiningTime: number;
-  modelR2: number;
-  modelRmse: number;
-  accuracy: number;
+  modelR2: number | string;
+  modelRmse: number | string;
+  accuracy: number | string;
   calibratedCount: number;
   // Advanced Tool Wear Detection Metrology
   tipRecessionMm?: number;

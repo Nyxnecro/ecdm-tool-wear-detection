@@ -23,38 +23,45 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
 
   // Fallback defaults if no analysis data is passed yet
-  const currentImage = analysisData?.imageSrc || '/images/normal_wear_electrode.png';
-  const currentFileName = analysisData?.fileName || 'normal_wear_electrode.png';
-  const currentResolution = analysisData?.fileResolution || '400 x 400 px';
-  const currentStage = analysisData?.stage || 'Normal';
-  const currentWear = analysisData?.wearMm !== undefined ? analysisData.wearMm : 0.082;
-  const currentRul = analysisData?.rulPct !== undefined ? analysisData.rulPct : 67.2;
-  const currentRoughness = analysisData?.roughnessRa !== undefined ? analysisData.roughnessRa : 2.45;
-  const currentAreaLoss = analysisData?.areaLossPct !== undefined ? analysisData.areaLossPct : 6.8;
-  const currentSolidity = analysisData?.solidity !== undefined ? analysisData.solidity : 0.932;
+  const currentImage = analysisData?.imageSrc || null;
+  const currentFileName = analysisData?.fileName || 'No micrograph loaded';
+  const currentResolution = analysisData?.fileResolution || '--';
+  const currentStage = analysisData?.stage || 'Fresh';
+  const currentWear = analysisData?.wearMm !== undefined ? analysisData.wearMm : 0.000;
+  const currentRul = analysisData?.rulPct !== undefined ? analysisData.rulPct : 100.0;
+  const currentRoughness = analysisData?.roughnessRa !== undefined ? analysisData.roughnessRa : 0.00;
+  const currentAreaLoss = analysisData?.areaLossPct !== undefined ? analysisData.areaLossPct : 0.0;
+  const currentSolidity = analysisData?.solidity !== undefined ? analysisData.solidity : 0.000;
   const currentVoltage = analysisData?.voltage !== undefined ? analysisData.voltage : 55;
   const currentDutyCycle = analysisData?.dutyCycle !== undefined ? analysisData.dutyCycle : 50;
   const currentPulseOn = analysisData?.pulseOn !== undefined ? analysisData.pulseOn : 50;
   const currentElectrolyte = analysisData?.electrolyte !== undefined ? analysisData.electrolyte : 20;
   const currentFeedRate = analysisData?.feedRate !== undefined ? analysisData.feedRate : 10;
   const currentMachiningTime = analysisData?.machiningTime !== undefined ? analysisData.machiningTime : 25;
-  const currentR2 = analysisData?.modelR2 !== undefined ? analysisData.modelR2 : 0.542;
-  const currentRmse = analysisData?.modelRmse !== undefined ? analysisData.modelRmse : 0.0782;
-  const currentAccuracy = analysisData?.accuracy !== undefined ? analysisData.accuracy : 52.4;
-  const defaultAction = analysisData?.actionText || 'Normal steady-state spark discharge. Continue periodic inspection.';
+  const currentR2 = analysisData?.modelR2 !== undefined ? analysisData.modelR2 : '0.000';
+  const currentRmse = analysisData?.modelRmse !== undefined ? analysisData.modelRmse : '--';
+  const currentAccuracy = analysisData?.accuracy !== undefined ? analysisData.accuracy : '--';
+  const defaultAction = analysisData?.actionText || 'Standby: Ingest raw laboratory micrograph to begin analysis.';
   const currentTrainedCount = analysisData?.calibratedCount !== undefined ? analysisData.calibratedCount : 0;
 
   // Tool Wear Detection Metrology
   const currentTipRecession = analysisData?.tipRecessionMm !== undefined ? analysisData.tipRecessionMm : currentWear;
-  const currentCornerRounding = analysisData?.cornerRoundingUm !== undefined ? analysisData.cornerRoundingUm : 46.5;
-  const currentSideTaper = analysisData?.sideTaperDeg !== undefined ? analysisData.sideTaperDeg : 2.10;
-  const currentWearVolume = analysisData?.wearVolumeMm3 !== undefined ? analysisData.wearVolumeMm3 : 0.0162;
-  const currentWearMode = analysisData?.detectedWearMode || 'Corner Rounding & Frontal Spark Pitting';
-  const currentPitting = analysisData?.pittingCount !== undefined ? analysisData.pittingCount : 142;
+  const currentCornerRounding = analysisData?.cornerRoundingUm !== undefined ? analysisData.cornerRoundingUm : 0.0;
+  const currentSideTaper = analysisData?.sideTaperDeg !== undefined ? analysisData.sideTaperDeg : 0.0;
+  const currentWearVolume = analysisData?.wearVolumeMm3 !== undefined ? analysisData.wearVolumeMm3 : 0.0000;
+  const currentWearMode = analysisData?.detectedWearMode || 'Awaiting Micrograph Ingestion';
+  const currentPitting = analysisData?.pittingCount !== undefined ? analysisData.pittingCount : 0;
 
   // Automatically update report observations when uploaded image analysis changes
   useEffect(() => {
     if (analysisData) {
+      if (!analysisData.imageSrc) {
+        setCustomObservations(
+          `Standby: Metrology system initialized in raw untrained baseline state. Ingest laboratory electrode micrographs to begin automated edge extraction, tool wear quantification, and model training.`
+        );
+        return;
+      }
+
       const trainStatusText = (analysisData.calibratedCount && analysisData.calibratedCount > 0)
         ? `Model fine-tuned on ${analysisData.calibratedCount} laboratory dataset specimens (Validated R² = ${analysisData.modelR2}). `
         : `Model currently in baseline untrained state (0 laboratory images trained). `;
@@ -62,15 +69,14 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
       setCustomObservations(
         `Experimental analysis for uploaded micrograph "${analysisData.fileName}". ` +
         `Tool wear detection identified: ${analysisData.detectedWearMode || 'Corner Rounding & Tip Recession'} ` +
-        `with ${analysisData.wearMm.toFixed(3)} mm tip recession, ${analysisData.cornerRoundingUm || 46.5} µm corner rounding, ` +
+        `with ${analysisData.wearMm.toFixed(3)} mm tip recession, ${analysisData.cornerRoundingUm || 0} µm corner rounding, ` +
         `and ${analysisData.rulPct.toFixed(1)}% Remaining Useful Life. ` +
         `${trainStatusText}` +
         `${analysisData.actionText}`
       );
     } else {
       setCustomObservations(
-        `Electrode shows steady-state discharge wear for 25 min duration. ` +
-        `Tip recession is 0.082 mm with 46.5 µm corner rounding radius. Model awaiting laboratory image training.`
+        `Standby: Metrology system initialized in raw untrained baseline state. Ingest laboratory electrode micrographs to begin automated edge extraction, tool wear quantification, and model training.`
       );
     }
   }, [analysisData]);
@@ -405,11 +411,17 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
 
             <div className="flex items-center gap-3.5 p-3 bg-black/60 border border-white/[0.08]">
               <div className="w-16 h-16 bg-black border border-white/10 flex-shrink-0 flex items-center justify-center overflow-hidden">
-                <img 
-                  src={currentImage} 
-                  alt={currentFileName}
-                  className="w-full h-full object-contain p-1 filter contrast-125"
-                />
+                {currentImage ? (
+                  <img 
+                    src={currentImage} 
+                    alt={currentFileName}
+                    className="w-full h-full object-contain p-1 filter contrast-125"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center font-mono text-[8px] text-neutral-500 bg-[#09090b] text-center">
+                    <span>STANDBY</span>
+                  </div>
+                )}
               </div>
               <div className="font-mono text-xs overflow-hidden">
                 <div className="text-white font-medium truncate mb-1">{currentFileName}</div>
@@ -612,14 +624,23 @@ export const ReportMaker: React.FC<ReportMakerProps> = ({ analysisData }) => {
             {/* Specimen Visual & Metrics Grid */}
             <div className="flex flex-col sm:flex-row gap-3 items-stretch bg-black/60 border border-white/[0.08] p-3 mb-2">
               <div className="relative w-24 h-24 sm:w-28 sm:h-28 flex-shrink-0 bg-black border border-white/20 overflow-hidden flex items-center justify-center rounded-none mx-auto sm:mx-0">
-                <img 
-                  src={currentImage} 
-                  alt={currentFileName} 
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute bottom-0 right-0 bg-black/85 text-[8px] font-mono text-neutral-300 px-1 py-0.5">
-                  {currentResolution}
-                </span>
+                {currentImage ? (
+                  <>
+                    <img 
+                      src={currentImage} 
+                      alt={currentFileName} 
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute bottom-0 right-0 bg-black/85 text-[8px] font-mono text-neutral-300 px-1 py-0.5">
+                      {currentResolution}
+                    </span>
+                  </>
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center font-mono text-[9px] text-neutral-500 bg-[#09090b]">
+                    <span className="text-accent/80 font-bold mb-1">[ STANDBY ]</span>
+                    <span>No micrograph</span>
+                  </div>
+                )}
               </div>
 
               <div className="flex-1 w-full grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">

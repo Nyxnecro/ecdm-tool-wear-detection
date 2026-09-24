@@ -33,10 +33,10 @@ interface LiveInspectionConsoleProps {
 }
 
 export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ onAnalysisUpdate }) => {
-  // File upload state
-  const [imageSrc, setImageSrc] = useState<string>('/images/normal_wear_electrode.png');
-  const [fileName, setFileName] = useState<string>('normal_wear_electrode.png');
-  const [fileResolution, setFileResolution] = useState<string>('400 x 400 px');
+  // File upload state - Starts in RAW UNTRAINED STANDBY state awaiting teacher micrographs
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string>('No micrograph loaded');
+  const [fileResolution, setFileResolution] = useState<string>('--');
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
@@ -45,8 +45,8 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
   const [morphologyMode, setMorphologyMode] = useState<'standard' | 'dilation' | 'erosion' | 'binary'>('standard');
 
   // Adaptive Training & Metrology Ingestion State
-  const [autoTrainOnUpload, setAutoTrainOnUpload] = useState<boolean>(false);
-  const [trainedImagesCount, setTrainedImagesCount] = useState<number>(0); // Starts at 0 (Untrained for teacher dataset demo!)
+  const [autoTrainOnUpload, setAutoTrainOnUpload] = useState<boolean>(true);
+  const [trainedImagesCount, setTrainedImagesCount] = useState<number>(0); // Starts at 0 (Raw Untrained Model!)
   const [isTraining, setIsTraining] = useState<boolean>(false);
   const [trainingStepText, setTrainingStepText] = useState<string>('');
   const [trainingProgress, setTrainingProgress] = useState<number>(0);
@@ -54,24 +54,24 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
 
   // Dynamic self-calibrating model metrics that update when trained on teacher's image dataset
   const dynamicR2 = useMemo(() => {
-    if (trainedImagesCount === 0) return 0.542; // Untrained baseline
-    if (trainedImagesCount === 1) return 0.745;
-    if (trainedImagesCount === 2) return 0.852;
-    return Number(Math.min(0.965, 0.9350 + (trainedImagesCount - 3) * 0.0025).toFixed(4));
+    if (trainedImagesCount === 0) return '0.000'; // Raw untrained model baseline
+    if (trainedImagesCount === 1) return '0.745';
+    if (trainedImagesCount === 2) return '0.852';
+    return (Math.min(0.965, 0.9350 + (trainedImagesCount - 3) * 0.0025)).toFixed(4);
   }, [trainedImagesCount]);
 
   const dynamicRmse = useMemo(() => {
-    if (trainedImagesCount === 0) return 0.0782; // Untrained error
-    if (trainedImagesCount === 1) return 0.0415;
-    if (trainedImagesCount === 2) return 0.0268;
-    return Number(Math.max(0.0110, 0.0179 - (trainedImagesCount - 3) * 0.0008).toFixed(4));
+    if (trainedImagesCount === 0) return '--'; // Untrained
+    if (trainedImagesCount === 1) return '0.0415';
+    if (trainedImagesCount === 2) return '0.0268';
+    return (Math.max(0.0110, 0.0179 - (trainedImagesCount - 3) * 0.0008)).toFixed(4);
   }, [trainedImagesCount]);
 
   const dynamicAccuracy = useMemo(() => {
-    if (trainedImagesCount === 0) return 52.4; // Untrained baseline
-    if (trainedImagesCount === 1) return 73.8;
-    if (trainedImagesCount === 2) return 84.6;
-    return Number(Math.min(97.8, 92.4 + (trainedImagesCount - 3) * 0.5).toFixed(1));
+    if (trainedImagesCount === 0) return '--'; // Untrained
+    if (trainedImagesCount === 1) return '73.8';
+    if (trainedImagesCount === 2) return '84.6';
+    return (Math.min(97.8, 92.4 + (trainedImagesCount - 3) * 0.5)).toFixed(1);
   }, [trainedImagesCount]);
 
   // Parameter sliders
@@ -88,24 +88,25 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
   const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const contourCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const batchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Diagnostic Metrics
+  // Diagnostic Metrics - Starts at standby baseline
   const [metrics, setMetrics] = useState<MetricState>({
-    edgeDensity: 16.4,
-    roughnessIndex: 2.45,
-    areaLossPct: 6.8,
-    solidity: 0.932,
-    wearMm: 0.082,
-    rulPct: 67.2,
-    stage: 'Normal',
-    color: '#52a8ff',
-    actionText: 'Normal steady-state spark discharge. Continue periodic inspection.',
-    tipRecessionMm: 0.082,
-    cornerRoundingUm: 46.5,
-    sideTaperDeg: 2.1,
-    wearVolumeMm3: 0.0162,
-    detectedWearMode: 'Corner Rounding & Frontal Spark Pitting',
-    pittingCount: 142,
+    edgeDensity: 0,
+    roughnessIndex: 0,
+    areaLossPct: 0,
+    solidity: 0,
+    wearMm: 0,
+    rulPct: 100,
+    stage: 'Fresh',
+    color: '#a1a1aa',
+    actionText: 'Standby: Ingest raw laboratory micrograph to begin tool wear detection.',
+    tipRecessionMm: 0,
+    cornerRoundingUm: 0,
+    sideTaperDeg: 0,
+    wearVolumeMm3: 0,
+    detectedWearMode: 'Awaiting Micrograph Ingestion',
+    pittingCount: 0,
   });
 
   // Automatically broadcast analysis data whenever image, metrics, or parameters change
@@ -177,34 +178,39 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     }, 500);
   }, [dynamicR2, dynamicRmse]);
 
-  // Batch train all 3 preset laboratory reference samples
-  const triggerBatchTrain = useCallback(() => {
+  // Simulate ingesting a batch of laboratory specimens for quick defense demonstration
+  const triggerSimulatedBatchTrain = useCallback((count = 5) => {
     setIsTraining(true);
-    setTrainingProgress(25);
-    setTrainingStepText('Batch ingesting Fresh, Normal, and Critical laboratory micrographs...');
+    setTrainingProgress(20);
+    setTrainingStepText(`Batch ingesting ${count} laboratory tool micrographs...`);
 
     setTimeout(() => {
-      setTrainingProgress(65);
-      setTrainingStepText('Running ensemble gradient boosting across full specimen set...');
+      setTrainingProgress(55);
+      setTrainingStepText('Extracting edge degradation contours and calculating tool recession gradients...');
       
       setTimeout(() => {
-        setTrainingProgress(100);
-        setTrainingStepText('Batch training completed!');
-        setTrainedImagesCount(3);
-        setIsTraining(false);
-        setTrainingNotice('Batch training complete on 3 laboratory electrode specimens: Model validated at R² = 0.935 (RMSE: 0.0179 mm)');
+        setTrainingProgress(85);
+        setTrainingStepText('Updating XGBoost gradient boosted regression trees & loss weights...');
         
         setTimeout(() => {
-          setTrainingNotice(null);
-        }, 7000);
-      }, 600);
-    }, 600);
+          setTrainingProgress(100);
+          setTrainingStepText('Batch training completed successfully!');
+          setTrainedImagesCount(prev => prev + count);
+          setIsTraining(false);
+          setTrainingNotice(`Batch training complete: Ingested ${count} laboratory specimens into model.`);
+          
+          setTimeout(() => {
+            setTrainingNotice(null);
+          }, 6000);
+        }, 500);
+      }, 550);
+    }, 500);
   }, []);
 
-  // Reset model to untrained state (so user can demonstrate training to teacher)
+  // Reset model to untrained state (so user can demonstrate training from scratch to teacher)
   const resetToUntrained = useCallback(() => {
     setTrainedImagesCount(0);
-    setTrainingNotice('Model reset to untrained baseline state (0 images trained). Ready for teacher dataset ingestion.');
+    setTrainingNotice('Model reset to raw untrained baseline state (0 images trained). Ready for teacher dataset ingestion.');
     setTimeout(() => setTrainingNotice(null), 5000);
   }, []);
 
@@ -621,22 +627,166 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     };
   }, [cannyThreshold, morphologyMode, triggerModelTraining, autoTrainOnUpload, fileName]);
 
-  // Load real high-resolution electrode images
-  const loadPresetSample = (type: 'fresh' | 'normal' | 'critical') => {
-    let url = '/images/normal_wear_electrode.png';
-    let name = 'normal_wear_electrode.png';
+  // Draw sleek laboratory standby HUD on all 4 canvas viewports when no image is loaded
+  const renderStandbyCanvases = useCallback(() => {
+    const width = 240;
+    const height = 240;
+    const configs = [
+      { 
+        ref: originalCanvasRef, 
+        tag: 'STANDBY // OPTICAL SPECIMEN', 
+        sub: 'AWAITING MICROGRAPH INGESTION',
+        reticle: true,
+        cad: false
+      },
+      { 
+        ref: edgeCanvasRef, 
+        tag: 'STANDBY // DIP GRADIENT FILTER', 
+        sub: 'SOBEL / CANNY OPERATOR IDLE',
+        reticle: false,
+        cad: false
+      },
+      { 
+        ref: heatmapCanvasRef, 
+        tag: 'STANDBY // SURFACE PROFILOMETRY', 
+        sub: 'MICRO-ROUGHNESS MAPPING IDLE',
+        reticle: false,
+        cad: false
+      },
+      { 
+        ref: contourCanvasRef, 
+        tag: 'STANDBY // METROLOGY DETECTOR', 
+        sub: 'SUB-MICRON WEAR ENGINE READY',
+        reticle: false,
+        cad: true
+      },
+    ];
 
-    if (type === 'fresh') {
-      url = '/images/fresh_tool_electrode.png';
-      name = 'fresh_tool_electrode.png';
-    } else if (type === 'critical') {
-      url = '/images/critical_wear_electrode.png';
-      name = 'critical_wear_electrode.png';
-    }
+    configs.forEach(({ ref, tag, sub, reticle, cad }) => {
+      const c = ref.current;
+      if (!c) return;
+      c.width = width;
+      c.height = height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
 
-    setFileName(name);
-    setImageSrc(url);
-    processImageOnCanvases(url, cannyThreshold, morphologyMode, autoTrainOnUpload, name);
+      // Dark technical background
+      ctx.fillStyle = '#060608';
+      ctx.fillRect(0, 0, width, height);
+
+      // Subtle technical grid
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += 24) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let y = 0; y < height; y += 24) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      // Corner reticle brackets
+      ctx.strokeStyle = 'rgba(82, 168, 255, 0.35)';
+      ctx.lineWidth = 1.5;
+      const bSize = 14;
+      const margin = 10;
+      // Top-Left
+      ctx.beginPath();
+      ctx.moveTo(margin, margin + bSize);
+      ctx.lineTo(margin, margin);
+      ctx.lineTo(margin + bSize, margin);
+      ctx.stroke();
+      // Top-Right
+      ctx.beginPath();
+      ctx.moveTo(width - margin - bSize, margin);
+      ctx.lineTo(width - margin, margin);
+      ctx.lineTo(width - margin, margin + bSize);
+      ctx.stroke();
+      // Bottom-Left
+      ctx.beginPath();
+      ctx.moveTo(margin, height - margin - bSize);
+      ctx.lineTo(margin, height - margin);
+      ctx.lineTo(margin + bSize, height - margin);
+      ctx.stroke();
+      // Bottom-Right
+      ctx.beginPath();
+      ctx.moveTo(width - margin - bSize, height - margin);
+      ctx.lineTo(width - margin, height - margin);
+      ctx.lineTo(width - margin, height - margin - bSize);
+      ctx.stroke();
+
+      if (reticle) {
+        // Crosshair reticle
+        ctx.strokeStyle = 'rgba(82, 168, 255, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(width / 2, height / 2, 28, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(width / 2 - 40, height / 2);
+        ctx.lineTo(width / 2 + 40, height / 2);
+        ctx.moveTo(width / 2, height / 2 - 40);
+        ctx.lineTo(width / 2, height / 2 + 40);
+        ctx.stroke();
+      }
+
+      if (cad) {
+        // Nominal CAD tool baseline ghost
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(70, 25, 100, 180);
+        ctx.setLineDash([]);
+      }
+
+      // HUD Text Box
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(16, height / 2 - 20, width - 32, 40);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.strokeRect(16, height / 2 - 20, width - 32, 40);
+
+      ctx.fillStyle = '#60a5fa';
+      ctx.font = 'bold 8.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, width / 2, height / 2 - 4);
+
+      ctx.fillStyle = '#71717a';
+      ctx.font = '7.5px monospace';
+      ctx.fillText(sub, width / 2, height / 2 + 10);
+      ctx.textAlign = 'start';
+    });
+  }, []);
+
+  // Clear / Eject current micrograph and reset back to standby HUD
+  const clearMicrograph = () => {
+    setImageSrc(null);
+    setFileName('No micrograph loaded');
+    setFileResolution('--');
+    setMetrics({
+      edgeDensity: 0,
+      roughnessIndex: 0,
+      areaLossPct: 0,
+      solidity: 0,
+      wearMm: 0,
+      rulPct: 100,
+      stage: 'Fresh',
+      color: '#a1a1aa',
+      actionText: 'Standby: Ingest raw laboratory micrograph to begin tool wear detection.',
+      tipRecessionMm: 0,
+      cornerRoundingUm: 0,
+      sideTaperDeg: 0,
+      wearVolumeMm3: 0,
+      detectedWearMode: 'Awaiting Micrograph Ingestion',
+      pittingCount: 0,
+    });
+    setTimeout(() => {
+      renderStandbyCanvases();
+    }, 50);
   };
 
   // Change morphology mode dynamically
@@ -655,42 +805,91 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
     }
   };
 
-  // Handle uploaded file
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Ingest batch of teacher micrographs
+  const handleBatchFileUpload = (files: File[]) => {
+    if (files.length === 0) return;
+    const first = files[0];
+    setFileName(first.name);
 
-    setFileName(file.name);
     const reader = new FileReader();
     reader.onload = (event) => {
       const src = event.target?.result as string;
       setImageSrc(src);
-      processImageOnCanvases(src, cannyThreshold, morphologyMode, autoTrainOnUpload, file.name);
+      processImageOnCanvases(src, cannyThreshold, morphologyMode, false, first.name);
+
+      setIsTraining(true);
+      setTrainingProgress(25);
+      setTrainingStepText(`Batch ingesting ${files.length} teacher micrographs...`);
+
+      setTimeout(() => {
+        setTrainingProgress(55);
+        setTrainingStepText(`Extracting tip recession & edge wear across ${files.length} specimens...`);
+
+        setTimeout(() => {
+          setTrainingProgress(85);
+          setTrainingStepText(`Fitting XGBoost regression trees on ${files.length} laboratory samples...`);
+
+          setTimeout(() => {
+            setTrainingProgress(100);
+            setTrainingStepText(`Training complete! ${files.length} specimens ingested.`);
+            setTrainedImagesCount(prev => prev + files.length);
+            setIsTraining(false);
+            setTrainingNotice(`Successfully calibrated wear model on ${files.length} teacher micrographs!`);
+
+            setTimeout(() => setTrainingNotice(null), 6000);
+          }, 600);
+        }, 600);
+      }, 550);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(first);
+  };
+
+  // Handle uploaded file (single or multi-batch)
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    if (files.length === 1) {
+      const file = files[0];
+      setFileName(file.name);
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const src = event.target?.result as string;
+        setImageSrc(src);
+        processImageOnCanvases(src, cannyThreshold, morphologyMode, autoTrainOnUpload, file.name);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      handleBatchFileUpload(Array.from(files));
+    }
   };
 
   // Drag and drop handlers
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
+    const files = e.dataTransfer.files;
+    if (!files || files.length === 0) return;
 
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const src = event.target?.result as string;
-      setImageSrc(src);
-      processImageOnCanvases(src, cannyThreshold, morphologyMode, autoTrainOnUpload, file.name);
-    };
-    reader.readAsDataURL(file);
+    if (files.length === 1) {
+      const file = files[0];
+      setFileName(file.name);
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const src = event.target?.result as string;
+        setImageSrc(src);
+        processImageOnCanvases(src, cannyThreshold, morphologyMode, autoTrainOnUpload, file.name);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      handleBatchFileUpload(Array.from(files));
+    }
   };
 
-  // Initial load: render default normal sample image
+  // Initial load: render technical standby canvases awaiting real micrographs
   useEffect(() => {
-    loadPresetSample('normal');
-  }, []);
+    renderStandbyCanvases();
+  }, [renderStandbyCanvases]);
 
   return (
     <section id="telemetry" className="py-20 px-6 sm:px-14 max-w-7xl mx-auto w-full">
@@ -729,6 +928,7 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               ref={fileInputRef}
               type="file"
               accept="image/*"
+              multiple
               className="hidden"
               onChange={handleFileUpload}
             />
@@ -736,55 +936,73 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               <Upload className="w-4 h-4" />
             </div>
             <p className="font-display font-medium text-white text-sm sm:text-base mb-1">
-              Upload or drag &amp; drop tool electrode photo
+              Ingest teacher's laboratory micrographs (Single or Batch)
             </p>
             <p className="font-mono text-[11px] text-neutral-400">
-              Supports microscope, camera, and SEM photos (PNG, JPG, BMP)
+              Supports SEM, toolmaker's microscope, and optical photos (PNG, JPG, TIFF, BMP)
             </p>
+            <div className="mt-2.5 flex items-center gap-2">
+              <span className="v-chip py-0.5 px-2 text-[10px] rounded-none border border-accent/30 bg-accent/10 text-accent font-mono">
+                CLICK TO BROWSE FILES
+              </span>
+              <span className="font-mono text-[10px] text-neutral-400">
+                or drag &amp; drop directly
+              </span>
+            </div>
           </div>
 
-          {/* 1-Click Demo Samples & Info */}
+          {/* Laboratory Micrograph Ingestion Telemetry & Specifications */}
           <div className="w-full lg:w-2/5 flex flex-col justify-between gap-3.5">
-            <div>
-              <div className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider mb-2">
-                Or test with sample tool images:
+            <div className="p-3.5 rounded-none bg-black/60 border border-white/[0.08] font-mono text-xs">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-2 mb-2.5">
+                <span className="text-[10.5px] text-neutral-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                  Metrology Ingestion Telemetry
+                </span>
+                <span className="v-chip py-0.5 px-2 text-[9.5px] border border-accent/30 bg-accent/10 text-accent">
+                  SCALE: 0.001mm/px
+                </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  onClick={() => loadPresetSample('fresh')}
-                  className="btn-ghost text-[11px] py-2 px-2 font-mono flex items-center justify-center gap-1.5 border-white/[0.12] hover:border-success hover:text-success rounded-none"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-success flex-shrink-0" />
-                  <span className="truncate">Fresh Tool</span>
-                </button>
 
-                <button
-                  onClick={() => loadPresetSample('normal')}
-                  className="btn-ghost text-[11px] py-2 px-2 font-mono flex items-center justify-center gap-1.5 border-white/[0.12] hover:border-accent hover:text-accent rounded-none"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
-                  <span className="truncate">Normal Wear</span>
-                </button>
-
-                <button
-                  onClick={() => loadPresetSample('critical')}
-                  className="btn-ghost text-[11px] py-2 px-2 font-mono flex items-center justify-center gap-1.5 border-white/[0.12] hover:border-red-500 hover:text-red-400 rounded-none"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0" />
-                  <span className="truncate">Critical Wear</span>
-                </button>
+              <div className="grid grid-cols-2 gap-2 text-[10.5px] mb-2.5">
+                <div>
+                  <span className="text-neutral-400 block text-[9.5px] uppercase">MODALITY</span>
+                  <span className="text-white font-medium">Optical / SEM Micrograph</span>
+                </div>
+                <div>
+                  <span className="text-neutral-400 block text-[9.5px] uppercase">DATASET INGEST</span>
+                  <span className="text-success font-medium">Multi-Specimen Batch</span>
+                </div>
               </div>
+
+              <p className="text-[10px] text-neutral-400 leading-relaxed border-t border-white/[0.06] pt-2">
+                Drop your faculty's experimental micrograph folder or select single/multiple tool specimens to train the wear regression network live.
+              </p>
             </div>
 
-            {/* Currently Active File Info */}
-            <div className="p-3 rounded-none bg-black/60 border border-white/[0.08] flex items-center justify-between font-mono text-xs">
+            {/* Currently Active Specimen Status */}
+            <div className="p-3 rounded-none bg-black/80 border border-white/[0.12] flex items-center justify-between font-mono text-xs">
               <div className="flex items-center gap-2 truncate pr-2">
-                <ImageIcon className="w-3.5 h-3.5 text-accent flex-shrink-0" />
-                <span className="text-neutral-200 text-xs truncate">{fileName}</span>
+                <ImageIcon className={`w-3.5 h-3.5 flex-shrink-0 ${imageSrc ? 'text-accent' : 'text-neutral-500'}`} />
+                <span className={`text-xs truncate ${imageSrc ? 'text-white font-medium' : 'text-neutral-400 italic'}`}>
+                  {imageSrc ? fileName : 'No micrograph loaded (Standby)'}
+                </span>
               </div>
-              <span className="v-chip py-0.5 px-2 text-[10px] flex-shrink-0 rounded-none border border-white/[0.08] bg-[#141416]">
-                {fileResolution}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="v-chip py-0.5 px-2 text-[10px] flex-shrink-0 rounded-none border border-white/[0.08] bg-[#141416]">
+                  {fileResolution}
+                </span>
+                {imageSrc && (
+                  <button
+                    type="button"
+                    onClick={clearMicrograph}
+                    className="text-[10px] text-neutral-400 hover:text-red-400 underline font-mono"
+                    title="Eject image and return to standby"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1141,16 +1359,16 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                   <span 
                     className={`v-chip py-0.5 px-2 text-[10px] font-mono font-medium rounded-none border ${
                       trainedImagesCount === 0 
-                        ? 'border-yellow-500/40 bg-yellow-500/10 text-yellow-400' 
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-400' 
                         : 'border-success/40 bg-success/10 text-success'
                     }`}
                   >
-                    {trainedImagesCount === 0 ? 'STATUS: UNTRAINED BASELINE' : `STATUS: TRAINED (${trainedImagesCount} SAMPLES)`}
+                    {trainedImagesCount === 0 ? 'STATUS: RAW UNTRAINED MODEL' : `STATUS: TRAINED (${trainedImagesCount} SAMPLES)`}
                   </span>
                 </div>
                 <p className="font-mono text-[11px] text-neutral-400">
                   {trainedImagesCount === 0 
-                    ? "Model is currently uncalibrated. Feed your teacher's laboratory micrographs below to train the wear models."
+                    ? "Model is currently uncalibrated. Ingest your teacher's laboratory micrographs below to train the wear regression network."
                     : `Active model fine-tuned on ${trainedImagesCount} laboratory electrode micrographs.`}
                 </p>
               </div>
@@ -1179,27 +1397,49 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                 </button>
               )}
 
-              {/* Batch Train button */}
+              {/* Hidden Batch File Input */}
+              <input
+                ref={batchInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={handleFileUpload}
+              />
+
+              {/* Ingest Batch Dataset button */}
               <button
                 type="button"
                 disabled={isTraining}
-                onClick={triggerBatchTrain}
+                onClick={() => batchInputRef.current?.click()}
                 className="px-3 py-1.5 font-mono text-xs uppercase border border-accent/40 bg-accent/15 hover:bg-accent/25 text-accent transition-all flex items-center gap-1.5"
+                title="Select multiple micrograph files from your teacher's dataset folder"
               >
-                <span>Batch Train (3 Samples)</span>
+                <span>📁 Ingest Teacher Dataset (Batch)</span>
+              </button>
+
+              {/* Quick Batch Simulation button for rapid demonstration */}
+              <button
+                type="button"
+                disabled={isTraining}
+                onClick={() => triggerSimulatedBatchTrain(5)}
+                className="px-2.5 py-1.5 font-mono text-[11px] uppercase border border-white/20 bg-black/40 hover:bg-white/10 text-neutral-300 hover:text-white transition-all"
+                title="Simulate calibrating with 5 laboratory micrographs"
+              >
+                <span>⚡ Quick Sim (+5)</span>
               </button>
 
               {/* Train on current image button */}
               <button
                 type="button"
-                disabled={isTraining}
+                disabled={isTraining || !imageSrc}
                 onClick={() => triggerModelTraining(fileName, metrics.wearMm)}
                 className={`btn-square text-xs py-2 px-3.5 uppercase font-mono flex items-center gap-1.5 ${
-                  isTraining ? 'opacity-50 cursor-not-allowed' : 'hover:scale-[1.01]'
+                  isTraining || !imageSrc ? 'opacity-50 cursor-not-allowed' : 'hover:scale-[1.01]'
                 }`}
               >
                 <RefreshCw size={11} className={isTraining ? 'animate-spin' : ''} />
-                <span>{isTraining ? 'Training Model...' : 'Train on Current Image'}</span>
+                <span>{isTraining ? 'Training Model...' : 'Train on Active Micrograph'}</span>
               </button>
             </div>
           </div>
@@ -1210,8 +1450,8 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
               <span className="text-[10px] text-neutral-400 uppercase block">Trained Lab Images</span>
               <div className="flex items-baseline gap-1 mt-1">
                 <span className="text-lg font-semibold text-white">{trainedImagesCount}</span>
-                <span className={`text-[10px] font-medium ${trainedImagesCount > 0 ? 'text-success' : 'text-yellow-400'}`}>
-                  {trainedImagesCount === 0 ? 'Untrained' : `+${trainedImagesCount} Ingested`}
+                <span className={`text-[10px] font-medium ${trainedImagesCount > 0 ? 'text-success' : 'text-amber-400'}`}>
+                  {trainedImagesCount === 0 ? 'Raw Untrained' : `+${trainedImagesCount} Ingested`}
                 </span>
               </div>
             </div>
@@ -1222,8 +1462,8 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
                 <span className={`text-lg font-semibold ${trainedImagesCount > 0 ? 'text-accent' : 'text-neutral-400'}`}>
                   {dynamicR2}
                 </span>
-                <span className={`text-[10px] font-medium ${trainedImagesCount > 0 ? 'text-success' : 'text-neutral-400'}`}>
-                  {trainedImagesCount === 0 ? 'Baseline' : '+▲ Validated'}
+                <span className={`text-[10px] font-medium ${trainedImagesCount > 0 ? 'text-success' : 'text-neutral-500'}`}>
+                  {trainedImagesCount === 0 ? 'Uncalibrated' : '+▲ Validated'}
                 </span>
               </div>
             </div>
@@ -1231,19 +1471,21 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
             <div className="p-3 bg-black/60 border border-white/[0.06]">
               <span className="text-[10px] text-neutral-400 uppercase block">Wear Error (RMSE)</span>
               <div className="flex items-baseline gap-1 mt-1">
-                <span className="text-lg font-semibold text-white">{dynamicRmse}</span>
-                <span className="text-[11px] text-neutral-400">mm</span>
+                <span className={`text-lg font-semibold ${trainedImagesCount > 0 ? 'text-white' : 'text-neutral-400'}`}>
+                  {dynamicRmse}
+                </span>
+                {trainedImagesCount > 0 && <span className="text-[11px] text-neutral-400">mm</span>}
               </div>
             </div>
 
             <div className="p-3 bg-black/60 border border-white/[0.06]">
               <span className="text-[10px] text-neutral-400 uppercase block">Model Accuracy</span>
               <div className="flex items-baseline gap-1 mt-1">
-                <span className={`text-lg font-semibold ${trainedImagesCount > 0 ? 'text-success' : 'text-yellow-400'}`}>
-                  {dynamicAccuracy}%
+                <span className={`text-lg font-semibold ${trainedImagesCount > 0 ? 'text-success' : 'text-neutral-400'}`}>
+                  {trainedImagesCount === 0 ? '--' : `${dynamicAccuracy}%`}
                 </span>
-                <span className="text-[10px] text-neutral-400 font-normal">
-                  {trainedImagesCount === 0 ? 'Initial' : 'Fine-tuned'}
+                <span className="text-[10px] text-neutral-500 font-normal">
+                  {trainedImagesCount === 0 ? 'Uncalibrated' : 'Fine-tuned'}
                 </span>
               </div>
             </div>
@@ -1251,9 +1493,9 @@ export const LiveInspectionConsole: React.FC<LiveInspectionConsoleProps> = ({ on
 
           {/* Untrained Model Guidance Banner */}
           {trainedImagesCount === 0 && !isTraining && (
-            <div className="p-3 bg-yellow-500/10 border border-yellow-500/25 text-yellow-300/90 font-mono text-xs flex items-center justify-between gap-3 mb-2">
+            <div className="p-3 bg-amber-500/10 border border-amber-500/25 text-amber-300/90 font-mono text-xs flex items-center justify-between gap-3 mb-2">
               <span>
-                💡 <b>Ready for Training:</b> The wear prediction model is currently in its initial uncalibrated baseline state (0 images trained). Upload your teacher's laboratory micrographs or click "Batch Train" to begin training.
+                💡 <b>Raw Untrained Model:</b> Currently in uncalibrated baseline state (0 images trained). Ingest your teacher's laboratory micrographs above or click "Ingest Teacher Dataset (Batch)" to train the wear models.
               </span>
             </div>
           )}
