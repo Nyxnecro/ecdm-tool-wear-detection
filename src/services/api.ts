@@ -84,7 +84,13 @@ class EcdmApiClient {
   }
 
   public setBaseUrl(url: string): void {
-    this.baseUrl = url.replace(/\/+$/, '');
+    const trimmed = url.trim().replace(/\/+$/, '');
+    const normalized = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : trimmed.startsWith('localhost') || trimmed.startsWith('127.0.0.1')
+        ? `http://${trimmed}`
+        : `https://${trimmed}`;
+    this.baseUrl = normalized;
     if (typeof window !== 'undefined') {
       localStorage.setItem('ecdm_backend_url', this.baseUrl);
     }
