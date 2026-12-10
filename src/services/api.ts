@@ -28,7 +28,7 @@ export interface BackendStatusResponse {
   };
 }
 
-const DEFAULT_BACKEND_URL = ((import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const DEFAULT_BACKEND_URL = ((import.meta as any).env?.VITE_BACKEND_URL || 'https://ecdm-tool-wear-detection.onrender.com').replace(/\/+$/, '');
 const LOCAL_TOOLS_KEY = 'ecdm_tools_v3';
 const LOCAL_EXPS_KEY = 'ecdm_experiments_v3';
 
@@ -75,7 +75,11 @@ class EcdmApiClient {
   constructor() {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ecdm_backend_url');
-      if (saved) this.baseUrl = saved;
+      const isLocalHostPage =
+        window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      if (saved && (isLocalHostPage || !saved.includes('localhost'))) {
+        this.baseUrl = saved;
+      }
     }
   }
 
