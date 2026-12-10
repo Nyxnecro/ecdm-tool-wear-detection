@@ -2,12 +2,17 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowUpRight, Activity, Cpu, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import CardSwap, { Card } from '@/components/CardSwap';
+import { WorkspaceTab } from '@/types/analysis';
 
-export const Hero: React.FC = () => {
+interface HeroProps {
+  onNavigateTab?: (tab: WorkspaceTab) => void;
+}
+
+export const Hero: React.FC<HeroProps> = ({ onNavigateTab }) => {
   return (
-    <section className="relative w-full min-h-[100svh] overflow-hidden flex items-center bg-[#000000]">
+    <section className="relative w-full min-h-[76vh] overflow-hidden flex items-center bg-[#000000]">
       {/* Background with Dark Tech Spark Overlay */}
-      <div 
+      <div
         className="absolute inset-0"
         style={{
           backgroundImage: `
@@ -30,16 +35,14 @@ export const Hero: React.FC = () => {
       />
 
       {/* 2-Column Responsive Grid */}
-      <div className="relative z-10 max-w-7xl mx-auto px-6 sm:px-14 pt-32 pb-20 w-full grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-        
+      <div className="relative z-10 max-w-7xl mx-auto px-6 sm:px-10 py-14 w-full grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
         {/* LEFT COLUMN: Headline, copy, CTAs, status pills (7 cols) */}
         <motion.div
-          initial={{ opacity: 0, y: 24 }}
+          initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.15 }}
+          transition={{ duration: 0.5, delay: 0.05 }}
           className="lg:col-span-7 flex flex-col justify-center"
         >
-          {/* Small Mono Pill */}
           <div className="inline-flex items-center gap-2 px-3 py-1 mb-5 rounded-pill bg-[#141416] border border-white/[0.12] w-fit">
             <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
             <span className="font-mono text-[10.5px] text-neutral-400 uppercase tracking-widest">
@@ -47,32 +50,33 @@ export const Hero: React.FC = () => {
             </span>
           </div>
 
-          {/* Headline */}
           <h1 className="font-display font-medium text-white text-2xl sm:text-3xl md:text-4xl lg:text-[2.65rem] leading-[1.18] tracking-[-0.03em] mb-4 max-w-2xl">
             Detect and predict electrode tool wear in Electrochemical Discharge Machining.
           </h1>
 
-          {/* Subtext */}
           <p className="text-xs sm:text-sm text-neutral-400 mb-7 font-normal leading-relaxed max-w-xl">
             Sub-micron optical wear detection measuring tip recession (&Delta;L), corner rounding (r<sub>c</sub>),
-            and flank taper, with real-time Remaining Useful Life (RUL) estimation using machine learning (<span className="font-mono text-accent">R² = 0.935</span>).
+            and flank taper, with real-time Remaining Useful Life (RUL) estimation using machine learning (
+            <span className="font-mono text-accent">R² = 0.935</span>).
           </p>
 
           {/* Action CTAs */}
           <div className="flex flex-wrap items-center gap-3 mb-7">
-            <a
-              href="#telemetry"
+            <button
+              type="button"
+              onClick={() => onNavigateTab?.('inspection')}
               className="btn-square text-xs sm:text-sm px-5 py-2.5 font-mono uppercase tracking-wider"
             >
               <span>Analyze Tool Image</span>
               <ArrowUpRight size={14} />
-            </a>
-            <a
-              href="#wear-analytics"
-              className="btn-ghost text-xs sm:text-sm px-4 py-2.5 font-mono text-xs uppercase tracking-wider"
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab?.('analytics')}
+              className="btn-ghost text-xs sm:text-sm px-4 py-2.5 font-mono uppercase tracking-wider"
             >
               <span>View Wear Curves</span>
-            </a>
+            </button>
           </div>
 
           {/* Status Pills */}
@@ -95,11 +99,10 @@ export const Hero: React.FC = () => {
         {/* RIGHT COLUMN: Square Card Deck with Real Microscope Images (5 cols) */}
         <div className="lg:col-span-5 flex flex-col items-center lg:items-end justify-center">
           <div className="w-full max-w-[340px]">
-            
-            {/* Header clearly separated above the cards */}
-            <a
-              href="#dip-inspection"
-              className="mb-6 flex items-center justify-between px-3.5 py-2 rounded-none bg-black/90 border border-white/[0.18] shadow-md hover:border-accent group transition-all duration-200 cursor-pointer w-full"
+            <button
+              type="button"
+              onClick={() => onNavigateTab?.('inspection')}
+              className="mb-6 flex items-center justify-between px-3.5 py-2 rounded-none bg-black/90 border border-white/[0.18] shadow-md hover:border-accent group transition-all duration-200 cursor-pointer w-full text-left"
             >
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
@@ -111,9 +114,8 @@ export const Hero: React.FC = () => {
                 <span>INSPECT ENGINE</span>
                 <ArrowUpRight size={12} className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
               </div>
-            </a>
+            </button>
 
-            {/* Square Card Stack (width: 340, height: 340) */}
             <div className="relative w-full flex justify-center">
               <CardSwap
                 width={340}
@@ -123,7 +125,7 @@ export const Hero: React.FC = () => {
                 delay={4500}
                 pauseOnHover={true}
               >
-                {/* Card 1: Fresh Tool with Real Image */}
+                {/* Card 1: Fresh Tool */}
                 <Card className="p-0 overflow-hidden bg-[#0c0c0e] border border-white/[0.22] shadow-2xl rounded-none">
                   <div className="relative h-full w-full flex flex-col justify-between p-6 bg-gradient-to-b from-white/[0.06] via-transparent to-black">
                     <div className="flex items-center justify-between border-b border-white/[0.1] pb-3">
@@ -139,11 +141,10 @@ export const Hero: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Real Microscope Image Container */}
                     <div className="my-auto py-2">
                       <div className="w-full h-36 bg-black/95 border border-white/[0.1] rounded-none flex items-center justify-center relative overflow-hidden">
-                        <img 
-                          src="/images/fresh_tool_electrode.png" 
+                        <img
+                          src="./images/fresh_tool_electrode.png"
                           alt="Fresh WC-Co electrode microscope capture"
                           className="w-full h-full object-contain p-2 filter contrast-125"
                         />
@@ -170,7 +171,7 @@ export const Hero: React.FC = () => {
                   </div>
                 </Card>
 
-                {/* Card 2: Normal Wear with Real Image */}
+                {/* Card 2: Normal Wear */}
                 <Card className="p-0 overflow-hidden bg-[#0c0c0e] border border-accent/40 shadow-2xl rounded-none">
                   <div className="relative h-full w-full flex flex-col justify-between p-6 bg-gradient-to-b from-accent/[0.08] via-transparent to-black">
                     <div className="flex items-center justify-between border-b border-white/[0.1] pb-3">
@@ -186,11 +187,10 @@ export const Hero: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Real Microscope Image Container */}
                     <div className="my-auto py-2">
                       <div className="w-full h-36 bg-black/95 border border-white/[0.1] rounded-none flex items-center justify-center relative overflow-hidden">
-                        <img 
-                          src="/images/normal_wear_electrode.png" 
+                        <img
+                          src="./images/normal_wear_electrode.png"
                           alt="Normal steady wear electrode microscope scan"
                           className="w-full h-full object-contain p-2 filter contrast-125"
                         />
@@ -217,7 +217,7 @@ export const Hero: React.FC = () => {
                   </div>
                 </Card>
 
-                {/* Card 3: Accelerated Wear with Thermal Image */}
+                {/* Card 3: Accelerated Wear */}
                 <Card className="p-0 overflow-hidden bg-[#0c0c0e] border border-[#f59e0b]/40 shadow-2xl rounded-none">
                   <div className="relative h-full w-full flex flex-col justify-between p-6 bg-gradient-to-b from-[#f59e0b]/[0.08] via-transparent to-black">
                     <div className="flex items-center justify-between border-b border-white/[0.1] pb-3">
@@ -233,11 +233,10 @@ export const Hero: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Thermal Pitting Filtered Scan */}
                     <div className="my-auto py-2">
                       <div className="w-full h-36 bg-black/95 border border-white/[0.1] rounded-none flex items-center justify-center relative overflow-hidden">
-                        <img 
-                          src="/images/normal_wear_electrode.png" 
+                        <img
+                          src="./images/normal_wear_electrode.png"
                           alt="Processed thermal wear scan"
                           className="w-full h-full object-contain p-2 filter hue-rotate-180 contrast-150 saturate-200"
                         />
@@ -265,7 +264,7 @@ export const Hero: React.FC = () => {
                   </div>
                 </Card>
 
-                {/* Card 4: Critical Wear with Real Fracture Image */}
+                {/* Card 4: Critical Wear */}
                 <Card className="p-0 overflow-hidden bg-[#0c0c0e] border border-red-500/50 shadow-2xl rounded-none">
                   <div className="relative h-full w-full flex flex-col justify-between p-6 bg-gradient-to-b from-red-950/30 via-transparent to-black">
                     <div className="flex items-center justify-between border-b border-red-500/30 pb-3">
@@ -281,11 +280,10 @@ export const Hero: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Real Critical Fracture Scan */}
                     <div className="my-auto py-2">
                       <div className="w-full h-36 bg-black/95 border border-red-500/30 rounded-none flex items-center justify-center relative overflow-hidden">
-                        <img 
-                          src="/images/critical_wear_electrode.png" 
+                        <img
+                          src="./images/critical_wear_electrode.png"
                           alt="Critical wear fractured electrode SEM scan"
                           className="w-full h-full object-contain p-2 filter contrast-125"
                         />
@@ -313,10 +311,8 @@ export const Hero: React.FC = () => {
                 </Card>
               </CardSwap>
             </div>
-
           </div>
         </div>
-
       </div>
     </section>
   );

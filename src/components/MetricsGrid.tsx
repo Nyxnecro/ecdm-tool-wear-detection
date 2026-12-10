@@ -31,7 +31,7 @@ const METRICS: MetricItem[] = [
 
 export default function MetricsGrid() {
   return (
-    <section id="metrics" className="py-20 px-6 sm:px-14 max-w-7xl mx-auto">
+    <section id="metrics" className="py-12 px-6 sm:px-10 max-w-7xl mx-auto">
       <div className="text-center mb-12">
         <p className="font-mono text-xs text-neutral-400 uppercase tracking-widest mb-2.5">
           MODEL PERFORMANCE &amp; ACCURACY

@@ -1,48 +1,48 @@
 import React from 'react';
-import { ShieldCheck, Layers, FileCode } from 'lucide-react';
+import { FileCode, Layers, ShieldCheck } from 'lucide-react';
 
-interface RegressionRow {
-  endpoint: string;
-  status: 'PASS' | 'WARN' | 'FAIL';
+interface WearStageRow {
+  label: string;
+  status: 'SAFE' | 'WARN' | 'STOP';
   dotColor: string;
-  change: string;
+  wearDelta: string;
   changeColor: string;
 }
 
-const WEAR_ROWS: RegressionRow[] = [
+const WEAR_ROWS: WearStageRow[] = [
   {
-    endpoint: 'pin-01/fresh-cylinder',
-    status: 'PASS',
+    label: 'Stage 1 · Fresh Cylinder',
+    status: 'SAFE',
     dotColor: 'bg-[#62c073]',
-    change: '+0.004 mm',
+    wearDelta: '0.004 mm',
     changeColor: 'text-[#62c073]',
   },
   {
-    endpoint: 'pin-02/micro-chamfer',
-    status: 'PASS',
+    label: 'Stage 2 · Micro-Chamfer',
+    status: 'SAFE',
     dotColor: 'bg-[#62c073]',
-    change: '+0.038 mm',
+    wearDelta: '0.038 mm',
     changeColor: 'text-[#62c073]',
   },
   {
-    endpoint: 'pin-03/steady-roughness',
-    status: 'PASS',
-    dotColor: 'bg-[#62c073]',
-    change: '+0.082 mm',
-    changeColor: 'text-[#62c073]',
+    label: 'Stage 3 · Steady Roughness',
+    status: 'SAFE',
+    dotColor: 'bg-[#52a8ff]',
+    wearDelta: '0.082 mm',
+    changeColor: 'text-[#52a8ff]',
   },
   {
-    endpoint: 'pin-04/spark-pitting',
+    label: 'Stage 4 · Spark Pitting',
     status: 'WARN',
     dotColor: 'bg-[#f59e0b]',
-    change: '+0.194 mm',
+    wearDelta: '0.194 mm',
     changeColor: 'text-[#f59e0b]',
   },
   {
-    endpoint: 'pin-05/tip-fracture',
-    status: 'FAIL',
+    label: 'Stage 5 · Tip Fracture',
+    status: 'STOP',
     dotColor: 'bg-[#ef4444]',
-    change: '+0.284 mm',
+    wearDelta: '0.284 mm',
     changeColor: 'text-[#ef4444]',
   },
 ];
@@ -56,82 +56,66 @@ interface FailureRow {
 
 const FAILURE_ROWS: FailureRow[] = [
   {
-    type: 'GasFilmInstabilityArcing',
+    type: 'Gas Film Instability & Arcing',
     count: '1,247',
     percentage: '48%',
     barColor: 'bg-[#ef4444]',
   },
   {
-    type: 'SecondarySparkOverheating',
+    type: 'Secondary Side-Wall Overheating',
     count: '892',
     percentage: '34%',
     barColor: 'bg-[#f59e0b]',
   },
   {
-    type: 'TipElectrodeThermalFatigue',
+    type: 'Electrode Tip Thermal Fatigue',
     count: '456',
     percentage: '18%',
     barColor: 'bg-accent',
   },
   {
-    type: 'DebrisBridgingShortCircuit',
+    type: 'Debris Bridging Short-Circuit',
     count: '123',
     percentage: '5%',
     barColor: 'bg-[#62c073]',
   },
 ];
 
-const DIFF_LINES = [
-  { type: 'unchanged', text: 'process_name: ecdm_micro_hole_drilling' },
-  { type: 'added', text: 'voltage_applied: 78.0 V  # EXCEEDS 60V CEILING' },
-  { type: 'added', text: 'duty_cycle: 0.75  # ABNORMAL HEAT ENTRAPMENT' },
-  { type: 'unchanged', text: 'electrolyte: NaOH_20wt_percent' },
-  { type: 'modified', text: 'z_feed_rate: 18.5 um/s  # CRITICAL TOOL FORCE' },
-  { type: 'modified', text: 'pulse_on_time: 85 us  # SEVERE PITTING' },
-  { type: 'unchanged', text: 'tool_material: tungsten_carbide_wc' },
-  { type: 'added', text: 'alarm_flag: wear_rate_tripled_critical' },
+const SETTING_DIFFS = [
+  { type: 'safe', text: 'Process: ECDM Micro-Hole Drilling (WC-Co)' },
+  { type: 'danger', text: 'Voltage: 78.0 V  (Exceeds 60V safe ceiling)' },
+  { type: 'danger', text: 'Duty Cycle: 75%  (Excessive heat buildup)' },
+  { type: 'safe', text: 'Electrolyte: NaOH 20 wt% (Nominal)' },
+  { type: 'warn', text: 'Feed Rate: 18.5 µm/s  (High tip contact force)' },
+  { type: 'warn', text: 'Pulse-On: 85 µs  (Severe crater pitting)' },
+  { type: 'danger', text: 'Result: Wear rate tripled -> Replace electrode' },
 ];
 
 export default function BentoGrid() {
   return (
-    <section id="models" className="py-20 px-6 sm:px-14 max-w-7xl mx-auto w-full">
-      {/* Section label */}
-      <div className="font-mono text-xs text-neutral-400 uppercase tracking-widest mb-2.5">
-        FAILURE PREVENTION &amp; ANOMALY DETECTION
-      </div>
-
-      {/* Section headline */}
-      <h2 className="headline-fluid text-white mb-3 max-w-3xl">
-        Stop machining before tool or workpiece damage happens
-      </h2>
-      <p className="text-neutral-400 text-xs sm:text-sm max-w-2xl font-mono mb-12 leading-relaxed">
-        Detect abnormal spark arcing, electrode tip wear, and bad parameter settings before they damage the workpiece.
-      </p>
-
-      {/* 3-Column Bento Grid */}
+    <section id="models" className="py-6 px-6 sm:px-10 max-w-7xl mx-auto w-full">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* CARD 1: Tool Wear Stage Transition Matrix */}
+        {/* CARD 1: Wear Stage Reference */}
         <div className="tech-card p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-center gap-2 mb-1.5">
               <ShieldCheck className="w-4 h-4 text-accent" />
               <h3 className="font-display text-lg font-medium text-white">
-                Tool Wear Stages
+                1. Wear Stage Progression
               </h3>
             </div>
-            <p className="text-sm text-neutral-400 font-mono mb-6">
-              Track tip loss across tool life stages
+            <p className="text-xs text-neutral-400 mb-5">
+              Typical linear tip loss measured across five tool wear milestones
             </p>
 
             <div className="space-y-1">
-              {WEAR_ROWS.map((row, index) => (
+              {WEAR_ROWS.map((row) => (
                 <div
-                  key={index}
+                  key={row.label}
                   className="flex items-center justify-between py-2.5 border-b border-white/[0.06] last:border-0"
                 >
-                  <span className="font-mono text-xs text-white/80 truncate max-w-[130px]">
-                    {row.endpoint}
+                  <span className="font-mono text-xs text-white/85 truncate max-w-[165px]">
+                    {row.label}
                   </span>
 
                   <span className="v-chip py-0.5 px-2 text-[10px]">
@@ -140,7 +124,7 @@ export default function BentoGrid() {
                   </span>
 
                   <span className={`font-mono text-xs ${row.changeColor} font-medium`}>
-                    {row.change}
+                    {row.wearDelta}
                   </span>
                 </div>
               ))}
@@ -148,30 +132,30 @@ export default function BentoGrid() {
           </div>
 
           <div className="pt-4 mt-4 border-t border-white/[0.06] flex justify-between font-mono text-[10px] text-muted">
-            <span>MODEL: XGBOOST REGRESSOR</span>
-            <span className="text-success">TOLERANCE: ±0.018mm</span>
+            <span>CRITICAL LIMIT: 0.250 mm</span>
+            <span className="text-success">ERROR: ±0.018 mm</span>
           </div>
         </div>
 
-        {/* CARD 2: Failure Mode Clustering */}
+        {/* CARD 2: Primary Causes of Tool Wear */}
         <div className="tech-card p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-center gap-2 mb-1.5">
               <Layers className="w-4 h-4 text-accent" />
               <h3 className="font-display text-lg font-medium text-white">
-                Discharge Anomaly Clusters
+                2. Primary Wear &amp; Failure Causes
               </h3>
             </div>
-            <p className="text-sm text-muted font-mono mb-6">
-              Auto-grouped by high-frequency spark signature
+            <p className="text-xs text-neutral-400 mb-5">
+              Distribution of discharge anomalies across 2,718 recorded spark pulses
             </p>
 
             <div className="space-y-4">
-              {FAILURE_ROWS.map((row, index) => (
-                <div key={index}>
+              {FAILURE_ROWS.map((row) => (
+                <div key={row.type}>
                   <div className="flex justify-between mb-1.5 font-mono text-xs">
-                    <span className="text-muted truncate max-w-[200px]">{row.type}</span>
-                    <span className="text-white font-medium">{row.count}</span>
+                    <span className="text-neutral-300 truncate max-w-[215px]">{row.type}</span>
+                    <span className="text-white font-medium">{row.percentage}</span>
                   </div>
                   <div className="h-2 bg-white/[0.06] rounded-full overflow-hidden">
                     <div
@@ -185,49 +169,49 @@ export default function BentoGrid() {
           </div>
 
           <div className="pt-4 mt-4 border-t border-white/[0.06] flex justify-between font-mono text-[10px] text-muted">
-            <span>TOTAL ANALYZED: 2,718 PULSES</span>
-            <span className="text-accent">CONFIDENCE: 98.4%</span>
+            <span>2,718 PULSES ANALYZED</span>
+            <span className="text-accent">DETECTION CONFIDENCE: 98.4%</span>
           </div>
         </div>
 
-        {/* CARD 3: Recipe Drift & Code-Diff View */}
+        {/* CARD 3: Safe vs High-Wear Parameter Comparison */}
         <div className="tech-card p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-center gap-2 mb-1.5">
               <FileCode className="w-4 h-4 text-accent" />
               <h3 className="font-display text-lg font-medium text-white">
-                Recipe Replay &amp; Drift
+                3. Parameter Drift Alerts
               </h3>
             </div>
-            <p className="text-sm text-muted font-mono mb-6">
-              Compare baseline vs. damaging generator settings
+            <p className="text-xs text-neutral-400 mb-5">
+              Example comparison showing which parameter shifts trigger rapid electrode wear
             </p>
 
-            <div className="bg-black/60 rounded-lg p-3.5 font-mono text-[11px] leading-5 border border-white/[0.06] overflow-x-auto">
-              {DIFF_LINES.map((line, index) => {
-                if (line.type === 'added') {
+            <div className="bg-black/60 p-3.5 font-mono text-[11px] leading-6 border border-white/[0.06] overflow-x-auto space-y-1">
+              {SETTING_DIFFS.map((line, index) => {
+                if (line.type === 'danger') {
                   return (
                     <div
                       key={index}
-                      className="border-l-2 border-[#ef4444] pl-2.5 text-[#ef4444]/90 whitespace-nowrap"
+                      className="border-l-2 border-[#ef4444] pl-2.5 text-[#ef4444]/95 whitespace-nowrap"
                     >
-                      + {line.text}
+                      ! {line.text}
                     </div>
                   );
                 }
-                if (line.type === 'modified') {
+                if (line.type === 'warn') {
                   return (
                     <div
                       key={index}
-                      className="border-l-2 border-accent pl-2.5 text-accent/90 whitespace-nowrap"
+                      className="border-l-2 border-accent pl-2.5 text-accent/95 whitespace-nowrap"
                     >
                       ~ {line.text}
                     </div>
                   );
                 }
                 return (
-                  <div key={index} className="pl-3.5 text-white/40 whitespace-nowrap">
-                    {line.text}
+                  <div key={index} className="pl-3 text-neutral-400 whitespace-nowrap">
+                    ✓ {line.text}
                   </div>
                 );
               })}
@@ -235,11 +219,10 @@ export default function BentoGrid() {
           </div>
 
           <div className="pt-4 mt-4 border-t border-white/[0.06] flex justify-between font-mono text-[10px] text-muted">
-            <span>BASELINE: RECIPE_V2.YAML</span>
-            <span className="text-[#ef4444]">SEVERITY: DRIFT DETECTED</span>
+            <span>BASELINE: SAFE RECIPE</span>
+            <span className="text-[#ef4444]">STATUS: OVERLOAD DETECTED</span>
           </div>
         </div>
-
       </div>
     </section>
   );

@@ -80,12 +80,17 @@ body {
 
   /* Card container */
   .tech-card {
-    @apply bg-card rounded-xl border border-white/[0.145] overflow-hidden;
+    @apply bg-card rounded-sm border border-white/[0.145] overflow-hidden;
   }
 
   /* Section label */
   .section-label {
     @apply font-mono text-xs text-muted uppercase tracking-widest;
+  }
+
+  /* Systematic step badge */
+  .step-badge {
+    @apply inline-flex items-center px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider bg-accent/15 text-accent border border-accent/35;
   }
 
   /* Headline fluid */
