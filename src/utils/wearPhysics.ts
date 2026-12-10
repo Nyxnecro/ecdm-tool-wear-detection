@@ -1,65 +1,182 @@
-import { WearStage } from '@/types/analysis';
+import {
+  ClassificationResult,
+  ExperimentRecord,
+  MaintenanceAction,
+  MaintenancePriority,
+  ProcessParams,
+  RulPredictionResult,
+  WearCategory,
+  WearProgressionPoint,
+} from '@/types/analysis';
 
-export interface PhysicsPrediction {
-  predictedWearMm: number;
-  rulPct: number;
-  stage: WearStage;
-  color: string;
-  summaryText: string;
+export function classifyWearCategory(wearMm: number, wearLimitMm = 0.25): WearCategory {
+  const ratio = wearMm / Math.max(0.05, wearLimitMm);
+  if (ratio < 0.2) return 'Fresh';
+  if (ratio < 0.6) return 'Normal Wear';
+  if (ratio < 1.0) return 'Moderate Wear';
+  return 'Critical Wear';
+}
+
+export function getWearColor(category: WearCategory): string {
+  switch (category) {
+    case 'Fresh':
+      return '#4ade80';
+    case 'Normal Wear':
+      return '#52a8ff';
+    case 'Moderate Wear':
+      return '#f59e0b';
+    case 'Critical Wear':
+      return '#ef4444';
+  }
+}
+
+export function getMaintenanceRecommendation(
+  category: WearCategory,
+  measuredWearMm: number,
+  rulRemainingMin: number | null,
+  wearLimitMm = 0.25,
+  isIndicative = true
+): { action: MaintenanceAction; priority: MaintenancePriority; reason: string } {
+  const ratio = measuredWearMm / Math.max(0.05, wearLimitMm);
+  const estSuffix = isIndicative ? ' (based on indicative baseline RUL)' : '';
+
+  if (category === 'Critical Wear' || ratio >= 1.0) {
+    return {
+      action: 'Replace tool before the next machining operation',
+      priority: 'Critical',
+      reason: `Measured wear (${measuredWearMm.toFixed(3)} mm) has reached or exceeded the ${wearLimitMm.toFixed(
+        3
+      )} mm threshold. Continuing risks hole taper error or tip fracture.`,
+    };
+  }
+
+  if (category === 'Moderate Wear' || ratio >= 0.6 || (rulRemainingMin !== null && rulRemainingMin <= 15)) {
+    const remTxt = rulRemainingMin !== null ? ` (~${rulRemainingMin.toFixed(1)} min remaining${estSuffix})` : '';
+    return {
+      action: 'Plan tool replacement',
+      priority: 'High',
+      reason: `Tool is in Moderate Wear (${measuredWearMm.toFixed(3)} mm, ${(ratio * 100).toFixed(
+        0
+      )}% of limit)${remTxt}. Prepare a replacement electrode or redressing step.`,
+    };
+  }
+
+  if (category === 'Normal Wear' && ratio >= 0.35) {
+    return {
+      action: 'Schedule inspection',
+      priority: 'Medium',
+      reason: `Measured wear (${measuredWearMm.toFixed(
+        3
+      )} mm) is within normal operating limits, approaching 40–60% of the wear threshold. Inspect tip profile after the next cycle.`,
+    };
+  }
+
+  return {
+    action: 'Continue operation',
+    priority: 'Low',
+    reason: `Electrode condition is ${category} (${measuredWearMm.toFixed(3)} mm vs ${wearLimitMm.toFixed(
+      3
+    )} mm limit). Normal machining parameters may continue.`,
+  };
 }
 
 /**
- * Computes predicted electrode linear wear (mm) and RUL (%) from machining time, voltage, and duty cycle.
+ * Client-side RUL baseline estimator used when FastAPI backend is offline.
+ * Transparently marks estimates as indicative unless >= 3 real experimental points exist for the tool.
  */
-export function predictProcessWear(
-  machiningTimeMin: number,
-  voltage: number,
-  dutyCycle: number
-): PhysicsPrediction {
-  const vFactor = Math.pow(voltage / 50.0, 2);
-  const dcFactor = dutyCycle / 0.5;
-  const wearRate = 0.0038 * vFactor * dcFactor;
+export function estimateRulClient(
+  currentWearMm: number,
+  params: ProcessParams,
+  wearLimitMm = 0.25,
+  toolHistory: ExperimentRecord[] = []
+): RulPredictionResult {
+  const realPoints = toolHistory.filter((e) => !e.is_sample && e.machining_duration_min > 0);
+  let wearRatePerMin = 0.0042;
+  let rulMethod: 'experimental-regression' | 'indicative-baseline' = 'indicative-baseline';
+  let isIndicative = true;
+  let disclaimer =
+    'Indicative baseline estimate only — fewer than 3 multi-cycle experimental records exist for this tool. Treat as an engineering guideline until validated on real experimental runs.';
 
-  let wear = 0.005 + wearRate * machiningTimeMin;
-  if (machiningTimeMin > 35) {
-    wear += Math.pow((machiningTimeMin - 35) / 25, 2) * 0.09;
+  if (realPoints.length >= 3) {
+    // Simple least-squares slope of wear vs machining duration
+    const n = realPoints.length;
+    const sumX = realPoints.reduce((acc, p) => acc + p.machining_duration_min, 0);
+    const sumY = realPoints.reduce((acc, p) => acc + p.tip_recession_mm, 0);
+    const sumXY = realPoints.reduce((acc, p) => acc + p.machining_duration_min * p.tip_recession_mm, 0);
+    const sumXX = realPoints.reduce((acc, p) => acc + p.machining_duration_min ** 2, 0);
+    const denom = n * sumXX - sumX * sumX;
+    const slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0.0042;
+    wearRatePerMin = Math.max(0.0005, slope);
+    rulMethod = 'experimental-regression';
+    isIndicative = false;
+    disclaimer = `Estimated via linear regression across ${realPoints.length} saved experimental records (fitted rate: ${wearRatePerMin.toFixed(
+      4
+    )} mm/min).`;
+  } else {
+    const vFactor = Math.pow(params.voltage / 55.0, 2);
+    const dcFactor = params.dutyCycle / 0.5;
+    const pulseFactor = 0.85 + 0.15 * (params.pulseOn / 50.0);
+    const elecFactor = 0.85 + 0.15 * (params.electrolyte / 20.0);
+    const baselineRate = 0.0042 * vFactor * dcFactor * pulseFactor * elecFactor;
+
+    if (params.machiningTime > 0 && currentWearMm > 0.002) {
+      const observedRate = currentWearMm / params.machiningTime;
+      wearRatePerMin = Math.max(0.0008, 0.6 * observedRate + 0.4 * baselineRate);
+    } else {
+      wearRatePerMin = Math.max(0.0008, baselineRate);
+    }
   }
 
-  const predictedWearMm = Math.min(0.38, Math.max(0.005, Number(wear.toFixed(4))));
-  const rulPct = Math.max(0, Math.min(100, Number((((0.25 - predictedWearMm) / 0.25) * 100).toFixed(1))));
+  const remainingAllowance = Math.max(0, wearLimitMm - currentWearMm);
+  const remainingMin = remainingAllowance > 0 ? Number((remainingAllowance / wearRatePerMin).toFixed(1)) : 0;
+  const totalEstLife = Math.max(1, Number((params.machiningTime + remainingMin).toFixed(1)));
+  const rulPct = Number(Math.max(0, Math.min(100, (remainingAllowance / Math.max(0.05, wearLimitMm)) * 100)).toFixed(1));
+  const estCycles = Math.floor(remainingMin / Math.max(5, params.machiningTime >= 5 ? params.machiningTime : 10));
 
-  if (predictedWearMm < 0.05) {
-    return {
-      predictedWearMm,
-      rulPct,
-      stage: 'Fresh',
-      color: '#62c073',
-      summaryText: 'Pristine electrode. Minimal dimensional loss.',
-    };
+  const horizonEnd = Math.max(60, params.machiningTime + remainingMin + 10);
+  const progression: WearProgressionPoint[] = [];
+  for (let i = 0; i <= 10; i++) {
+    const tFuture = Number(((horizonEnd / 10) * i).toFixed(1));
+    const wEst =
+      tFuture <= params.machiningTime
+        ? params.machiningTime > 0
+          ? (currentWearMm / params.machiningTime) * tFuture
+          : 0
+        : currentWearMm + wearRatePerMin * (tFuture - params.machiningTime);
+    progression.push({
+      time_min: tFuture,
+      wear_mm: Number(Math.min(wearLimitMm * 1.4, wEst).toFixed(4)),
+    });
   }
-  if (predictedWearMm < 0.15) {
-    return {
-      predictedWearMm,
-      rulPct,
-      stage: 'Normal',
-      color: '#52a8ff',
-      summaryText: 'Steady-state machining regime. Normal wear rate.',
-    };
-  }
-  if (predictedWearMm < 0.25) {
-    return {
-      predictedWearMm,
-      rulPct,
-      stage: 'Accelerated',
-      color: '#f59e0b',
-      summaryText: 'Accelerated thermal wear. Schedule tip redressing.',
-    };
-  }
+
+  const category = classifyWearCategory(currentWearMm, wearLimitMm);
+  const maint = getMaintenanceRecommendation(category, currentWearMm, remainingMin, wearLimitMm, isIndicative);
+
   return {
-    predictedWearMm,
-    rulPct,
-    stage: 'Critical',
-    color: '#ef4444',
-    summaryText: 'Critical limit exceeded (>0.25 mm). Replace tool now.',
+    current_wear_mm: Number(currentWearMm.toFixed(4)),
+    wear_limit_mm: wearLimitMm,
+    wear_rate_mm_per_min: Number(wearRatePerMin.toFixed(5)),
+    estimated_remaining_min: remainingMin,
+    estimated_remaining_cycles: estCycles,
+    estimated_total_life_min: totalEstLife,
+    rul_percentage: rulPct,
+    rul_method: rulMethod,
+    is_indicative: isIndicative,
+    disclaimer,
+    wear_progression: progression,
+    wear_category: category,
+    maintenance_action: maint.action,
+    maintenance_priority: maint.priority,
+    maintenance_reason: maint.reason,
+  };
+}
+
+export function buildBaselineClassification(measuredWearMm: number, wearLimitMm = 0.25): ClassificationResult {
+  return {
+    ai_classification: classifyWearCategory(measuredWearMm, wearLimitMm),
+    parameter_model_classification: null,
+    classification_confidence: null,
+    predicted_wear_mm: null,
+    training_mode: 'untrained',
   };
 }

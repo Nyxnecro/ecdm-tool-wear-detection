@@ -1,515 +1,388 @@
-import { MetricState, MorphologyMode, ProcessedImages, WearStage } from '@/types/analysis';
+import { CropBox, DualImageVisionResult } from '@/types/analysis';
 
-const CANVAS_SIZE = 240;
+const ANALYSIS_SIZE = 320;
 
-export const STANDBY_METRICS: MetricState = {
-  edgeDensity: 0,
-  roughnessIndex: 0,
-  areaLossPct: 0,
-  solidity: 0,
-  wearMm: 0,
-  rulPct: 100,
-  stage: 'Fresh',
-  color: '#a1a1aa',
-  actionText: 'Standby: Ingest raw laboratory micrograph to begin tool wear detection.',
-  tipRecessionMm: 0,
-  cornerRoundingUm: 0,
-  sideTaperDeg: 0,
-  wearVolumeMm3: 0,
-  detectedWearMode: 'Awaiting Micrograph Ingestion',
-  pittingCount: 0,
-};
-
-function createOffscreenCanvas(size = CANVAS_SIZE): {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-} | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  return { canvas, ctx };
+interface SegmentedTool {
+  rgb: ImageData;
+  gray: Float32Array;
+  mask: Uint8Array;
+  edges: Uint8Array;
+  shaftWidthPx: number;
+  tipWidthPx: number;
+  tipY: number;
+  fgPixels: number;
+  edgeDensity: number;
+  roughnessRa: number;
+  taperDeg: number;
 }
 
-/**
- * Generates the four technical standby HUD viewport images when no specimen is loaded.
- */
-export function renderStandbyImages(): ProcessedImages {
-  const configs = [
-    { key: 'original', tag: 'STANDBY // OPTICAL SPECIMEN', sub: 'AWAITING MICROGRAPH INGESTION', reticle: true, cad: false },
-    { key: 'edge', tag: 'STANDBY // DIP GRADIENT FILTER', sub: 'SOBEL / CANNY OPERATOR IDLE', reticle: false, cad: false },
-    { key: 'heatmap', tag: 'STANDBY // SURFACE PROFILOMETRY', sub: 'MICRO-ROUGHNESS MAPPING IDLE', reticle: false, cad: false },
-    { key: 'contour', tag: 'STANDBY // METROLOGY DETECTOR', sub: 'SUB-MICRON WEAR ENGINE READY', reticle: false, cad: true },
-  ] as const;
-
-  const result: Record<string, string> = {};
-  const size = CANVAS_SIZE;
-
-  for (const { key, tag, sub, reticle, cad } of configs) {
-    const surface = createOffscreenCanvas(size);
-    if (!surface) {
-      result[key] = '';
-      continue;
-    }
-    const { canvas, ctx } = surface;
-
-    ctx.fillStyle = '#060608';
-    ctx.fillRect(0, 0, size, size);
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < size; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, size);
-      ctx.stroke();
-    }
-    for (let y = 0; y < size; y += 24) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(size, y);
-      ctx.stroke();
-    }
-
-    // Corner reticle brackets
-    ctx.strokeStyle = 'rgba(82, 168, 255, 0.35)';
-    ctx.lineWidth = 1.5;
-    const bSize = 14;
-    const margin = 10;
-    const corners: [number, number, number, number, number, number][] = [
-      [margin, margin + bSize, margin, margin, margin + bSize, margin],
-      [size - margin - bSize, margin, size - margin, margin, size - margin, margin + bSize],
-      [margin, size - margin - bSize, margin, size - margin, margin + bSize, size - margin],
-      [size - margin - bSize, size - margin, size - margin, size - margin, size - margin, size - margin - bSize],
-    ];
-    for (const [x1, y1, x2, y2, x3, y3] of corners) {
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x3, y3);
-      ctx.stroke();
-    }
-
-    if (reticle) {
-      ctx.strokeStyle = 'rgba(82, 168, 255, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(size / 2, size / 2, 28, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(size / 2 - 40, size / 2);
-      ctx.lineTo(size / 2 + 40, size / 2);
-      ctx.moveTo(size / 2, size / 2 - 40);
-      ctx.lineTo(size / 2, size / 2 + 40);
-      ctx.stroke();
-    }
-
-    if (cad) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(70, 25, 100, 180);
-      ctx.setLineDash([]);
-    }
-
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillRect(16, size / 2 - 20, size - 32, 40);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.strokeRect(16, size / 2 - 20, size - 32, 40);
-
-    ctx.fillStyle = '#60a5fa';
-    ctx.font = 'bold 8.5px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(tag, size / 2, size / 2 - 4);
-
-    ctx.fillStyle = '#71717a';
-    ctx.font = '7.5px monospace';
-    ctx.fillText(sub, size / 2, size / 2 + 10);
-    ctx.textAlign = 'start';
-
-    result[key] = canvas.toDataURL('image/png');
-  }
-
-  return result as unknown as ProcessedImages;
-}
-
-function buildEdgeAndMorphologyImage(
-  gray: Float32Array,
-  threshold: number,
-  mode: MorphologyMode
-): { dataUrl: string; edgeDensity: number } {
-  const size = CANVAS_SIZE;
-  const edgeBinary = new Uint8Array(size * size);
-
-  for (let y = 1; y < size - 1; y++) {
-    for (let x = 1; x < size - 1; x++) {
-      const gx =
-        -gray[(y - 1) * size + (x - 1)] + gray[(y - 1) * size + (x + 1)] +
-        -2 * gray[y * size + (x - 1)] + 2 * gray[y * size + (x + 1)] +
-        -gray[(y + 1) * size + (x - 1)] + gray[(y + 1) * size + (x + 1)];
-
-      const gy =
-        -gray[(y - 1) * size + (x - 1)] - 2 * gray[(y - 1) * size + x] - gray[(y - 1) * size + (x + 1)] +
-        gray[(y + 1) * size + (x - 1)] + 2 * gray[(y + 1) * size + x] + gray[(y + 1) * size + (x + 1)];
-
-      if (Math.sqrt(gx * gx + gy * gy) > threshold) {
-        edgeBinary[y * size + x] = 255;
-      }
-    }
-  }
-
-  const filteredBinary = new Uint8Array(size * size);
-  if (mode === 'dilation') {
-    for (let y = 1; y < size - 1; y++) {
-      for (let x = 1; x < size - 1; x++) {
-        let maxVal = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (edgeBinary[(y + dy) * size + (x + dx)] > maxVal) maxVal = 255;
-          }
-        }
-        filteredBinary[y * size + x] = maxVal;
-      }
-    }
-  } else if (mode === 'erosion') {
-    for (let y = 1; y < size - 1; y++) {
-      for (let x = 1; x < size - 1; x++) {
-        let minVal = 255;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (edgeBinary[(y + dy) * size + (x + dx)] < minVal) minVal = 0;
-          }
-        }
-        filteredBinary[y * size + x] = minVal;
-      }
-    }
-  } else if (mode === 'binary') {
-    for (let i = 0; i < gray.length; i++) {
-      filteredBinary[i] = gray[i] > 70 ? 255 : 0;
-    }
-  } else {
-    filteredBinary.set(edgeBinary);
-  }
-
-  const surface = createOffscreenCanvas(size);
-  if (!surface) return { dataUrl: '', edgeDensity: 0 };
-  const { canvas, ctx } = surface;
-  const edgeImgData = ctx.createImageData(size, size);
-  const ePix = edgeImgData.data;
-
-  let edgeCount = 0;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      if (filteredBinary[y * size + x] > 0) {
-        if (mode === 'dilation') {
-          ePix[idx] = 98; ePix[idx + 1] = 192; ePix[idx + 2] = 115;
-        } else if (mode === 'binary') {
-          ePix[idx] = 230; ePix[idx + 1] = 230; ePix[idx + 2] = 240;
-        } else {
-          ePix[idx] = 82; ePix[idx + 1] = 168; ePix[idx + 2] = 255;
-        }
-        ePix[idx + 3] = 255;
-        edgeCount++;
-      } else {
-        ePix[idx] = 10; ePix[idx + 1] = 10; ePix[idx + 2] = 15; ePix[idx + 3] = 255;
-      }
-    }
-  }
-
-  ctx.putImageData(edgeImgData, 0, 0);
-  return {
-    dataUrl: canvas.toDataURL('image/png'),
-    edgeDensity: Number(((edgeCount / (size * size)) * 100).toFixed(1)),
-  };
-}
-
-function buildRoughnessHeatmapImage(gray: Float32Array): { dataUrl: string; roughnessIndex: number } {
-  const size = CANVAS_SIZE;
-  const surface = createOffscreenCanvas(size);
-  if (!surface) return { dataUrl: '', roughnessIndex: 0 };
-  const { canvas, ctx } = surface;
-
-  const heatImgData = ctx.createImageData(size, size);
-  const hPix = heatImgData.data;
-  let roughnessSum = 0;
-  let sampleCount = 0;
-
-  for (let y = 2; y < size - 2; y++) {
-    for (let x = 2; x < size - 2; x++) {
-      let sum = 0;
-      let sqSum = 0;
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const val = gray[(y + dy) * size + (x + dx)];
-          sum += val;
-          sqSum += val * val;
-        }
-      }
-      const mean = sum / 25.0;
-      const variance = Math.max(0, sqSum / 25.0 - mean * mean);
-      const std = Math.sqrt(variance);
-      roughnessSum += std;
-      sampleCount++;
-
-      const t = Math.min(1.0, std / 35.0);
-      const pIdx = (y * size + x) * 4;
-      let r = 0, g = 0, b = 0;
-      if (t < 0.25) {
-        b = 255; g = Math.floor(t * 4 * 255);
-      } else if (t < 0.5) {
-        b = Math.floor((1 - (t - 0.25) * 4) * 255); g = 255;
-      } else if (t < 0.75) {
-        g = 255; r = Math.floor((t - 0.5) * 4 * 255);
-      } else {
-        r = 255; g = Math.floor((1 - (t - 0.75) * 4) * 255);
-      }
-      hPix[pIdx] = r; hPix[pIdx + 1] = g; hPix[pIdx + 2] = b; hPix[pIdx + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(heatImgData, 0, 0);
-  return {
-    dataUrl: canvas.toDataURL('image/png'),
-    roughnessIndex: Number((roughnessSum / Math.max(1, sampleCount) / 4.0).toFixed(2)),
-  };
-}
-
-function classifyWearStage(wearMm: number): {
-  stage: WearStage;
-  color: string;
-  actionText: string;
-  detectedWearMode: string;
-} {
-  if (wearMm < 0.05) {
-    return {
-      stage: 'Fresh',
-      color: '#4ade80',
-      actionText: 'Pristine tool electrode state. Zero edge loss detected.',
-      detectedWearMode: 'Pristine Cylindrical Tool (Zero Degradation)',
-    };
-  }
-  if (wearMm < 0.15) {
-    return {
-      stage: 'Normal',
-      color: '#52a8ff',
-      actionText: 'Steady spark discharge regime. Standard periodic maintenance.',
-      detectedWearMode: 'Corner Rounding & Frontal Spark Pitting',
-    };
-  }
-  if (wearMm < 0.25) {
-    return {
-      stage: 'Accelerated',
-      color: '#f59e0b',
-      actionText: 'Micro-spark pitting accelerated. Plan electrode redressing soon.',
-      detectedWearMode: 'Accelerated Tip Recession & Flank Tapering',
-    };
-  }
-  return {
-    stage: 'Critical',
-    color: '#ef4444',
-    actionText: 'CRITICAL WEAR (>0.25mm). Tool replacement required immediately!',
-    detectedWearMode: 'Critical Spark Ablation & Severe Corner Rounding',
-  };
-}
-
-function buildWearContourOverlay(
-  img: HTMLImageElement,
-  detectedTipY: number,
-  metrics: MetricState
-): string {
-  const size = CANVAS_SIZE;
-  const surface = createOffscreenCanvas(size);
-  if (!surface) return '';
-  const { canvas, ctx } = surface;
-
-  const refCadTipY = 205;
-  const cadLeft = 70;
-  const cadRight = 170;
-  const cadTop = 25;
-
-  ctx.drawImage(img, 0, 0, size, size);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
-  ctx.fillRect(0, 0, size, size);
-
-  // Wear deficit region
-  ctx.beginPath();
-  ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
-  ctx.moveTo(cadLeft, detectedTipY);
-  ctx.lineTo(cadLeft, refCadTipY);
-  ctx.lineTo(cadRight, refCadTipY);
-  ctx.lineTo(cadRight, detectedTipY);
-  const cInset = Math.min(22, metrics.cornerRoundingUm / 4.0);
-  ctx.lineTo(cadRight - cInset, detectedTipY);
-  ctx.quadraticCurveTo(cadRight, detectedTipY, cadRight, detectedTipY - 12);
-  ctx.lineTo(cadLeft, detectedTipY - 12);
-  ctx.quadraticCurveTo(cadLeft, detectedTipY, cadLeft + cInset, detectedTipY);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(239, 68, 68, 0.6)';
-  ctx.lineWidth = 1;
-  for (let hy = detectedTipY - 8; hy <= refCadTipY; hy += 6) {
-    ctx.beginPath();
-    ctx.moveTo(cadLeft + 2, hy);
-    ctx.lineTo(cadRight - 2, hy + 6);
-    ctx.stroke();
-  }
-
-  // CAD reference baseline
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([4, 3]);
-  ctx.strokeRect(cadLeft, cadTop, cadRight - cadLeft, refCadTipY - cadTop);
-  ctx.setLineDash([]);
-
-  // Detected worn contour
-  ctx.strokeStyle = metrics.color;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  const taperOffset = Math.min(14, metrics.sideTaperDeg * 2.2);
-  const cRadius = Math.min(20, metrics.cornerRoundingUm / 4.5);
-
-  ctx.moveTo(cadLeft, cadTop);
-  ctx.lineTo(cadLeft + taperOffset, detectedTipY - cRadius);
-  ctx.quadraticCurveTo(cadLeft + taperOffset, detectedTipY, cadLeft + taperOffset + cRadius, detectedTipY);
-  ctx.lineTo(cadRight - taperOffset - cRadius, detectedTipY);
-  ctx.quadraticCurveTo(cadRight - taperOffset, detectedTipY, cadRight - taperOffset, detectedTipY - cRadius);
-  ctx.lineTo(cadRight, cadTop);
-  ctx.stroke();
-
-  // Tip recession callout
-  const dimX = cadRight + 14;
-  ctx.strokeStyle = '#f59e0b';
-  ctx.fillStyle = '#f59e0b';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(dimX, detectedTipY);
-  ctx.lineTo(dimX, refCadTipY);
-  ctx.moveTo(dimX - 3, detectedTipY + 4);
-  ctx.lineTo(dimX, detectedTipY);
-  ctx.lineTo(dimX + 3, detectedTipY + 4);
-  ctx.moveTo(dimX - 3, refCadTipY - 4);
-  ctx.lineTo(dimX, refCadTipY);
-  ctx.lineTo(dimX + 3, refCadTipY - 4);
-  ctx.moveTo(cadRight - taperOffset, detectedTipY);
-  ctx.lineTo(dimX + 6, detectedTipY);
-  ctx.moveTo(cadRight, refCadTipY);
-  ctx.lineTo(dimX + 6, refCadTipY);
-  ctx.stroke();
-
-  ctx.font = 'bold 8.5px monospace';
-  ctx.fillText(`ΔL:${metrics.wearMm}mm`, dimX - 12, (detectedTipY + refCadTipY) / 2 + 3);
-
-  if (metrics.wearMm > 0.03) {
-    ctx.fillStyle = '#60a5fa';
-    ctx.font = '8px monospace';
-    ctx.fillText(`rc:${Math.round(metrics.cornerRoundingUm)}µm`, cadLeft + taperOffset + 2, detectedTipY - 3);
-  }
-
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-  ctx.fillRect(4, 4, size - 8, 18);
-  ctx.fillStyle = metrics.color;
-  ctx.font = 'bold 8.5px monospace';
-  ctx.fillText(`WEAR: ${metrics.stage.toUpperCase()} (${metrics.wearMm}mm)`, 8, 16);
-
-  return canvas.toDataURL('image/png');
-}
-
-/**
- * Processes an uploaded micrograph image through the 4-stage DIP metrology pipeline.
- */
-export function processMicrographImage(
-  src: string,
-  cannyThreshold: number,
-  morphologyMode: MorphologyMode
-): Promise<{ images: ProcessedImages; metrics: MetricState; resolution: string }> {
+function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-
-    img.onload = () => {
-      const resolution = `${img.naturalWidth || 400} x ${img.naturalHeight || 400} px`;
-      const size = CANVAS_SIZE;
-      const offscreen = createOffscreenCanvas(size);
-      if (!offscreen) {
-        reject(new Error('Failed to initialize offscreen canvas context'));
-        return;
-      }
-
-      offscreen.ctx.drawImage(img, 0, 0, size, size);
-      const originalUrl = offscreen.canvas.toDataURL('image/png');
-      const pixels = offscreen.ctx.getImageData(0, 0, size, size).data;
-
-      const gray = new Float32Array(size * size);
-      for (let i = 0; i < pixels.length; i += 4) {
-        gray[i / 4] = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
-      }
-
-      const { dataUrl: edgeUrl, edgeDensity } = buildEdgeAndMorphologyImage(gray, cannyThreshold, morphologyMode);
-      const { dataUrl: heatmapUrl, roughnessIndex } = buildRoughnessHeatmapImage(gray);
-
-      let toolForegroundPixels = 0;
-      let detectedTipY = 185;
-      for (let y = size - 15; y >= 30; y--) {
-        let rowForeground = 0;
-        for (let x = 30; x < size - 30; x++) {
-          if (gray[y * size + x] > 65) rowForeground++;
-        }
-        if (rowForeground > 20) {
-          detectedTipY = y;
-          break;
-        }
-      }
-      for (let i = 0; i < gray.length; i++) {
-        if (gray[i] > 60) toolForegroundPixels++;
-      }
-
-      const areaLossPct = Math.min(45, Math.max(0.5, Number(((1 - toolForegroundPixels / (size * size * 0.4)) * 25).toFixed(1))));
-      const solidity = Number(Math.max(0.65, Math.min(0.99, 1 - areaLossPct / 100)).toFixed(3));
-      const wearMm = Number(
-        Math.min(0.35, Math.max(0.005, areaLossPct * 0.006 + roughnessIndex * 0.02 + edgeDensity * 0.002)).toFixed(3)
-      );
-      const rulPct = Number(Math.max(0, Math.min(100, ((0.25 - wearMm) / 0.25) * 100)).toFixed(1));
-      const stageInfo = classifyWearStage(wearMm);
-
-      const cornerRoundingUm = Number(Math.min(115, Math.max(12, 14 + (wearMm / 0.25) * 82)).toFixed(1));
-      const sideTaperDeg = Number(Math.min(5.5, Math.max(0.2, wearMm * 14.5 + roughnessIndex * 0.25)).toFixed(2));
-      const toolAreaMm2 = Math.PI * Math.pow(0.25, 2);
-      const wearVolumeMm3 = Number((toolAreaMm2 * wearMm * 1.12).toFixed(4));
-      const pittingCount = Math.round(roughnessIndex * 42 + edgeDensity * 2.8);
-
-      const metrics: MetricState = {
-        edgeDensity,
-        roughnessIndex,
-        areaLossPct,
-        solidity,
-        wearMm,
-        rulPct,
-        ...stageInfo,
-        tipRecessionMm: wearMm,
-        cornerRoundingUm,
-        sideTaperDeg,
-        wearVolumeMm3,
-        pittingCount,
-      };
-
-      const contourUrl = buildWearContourOverlay(img, detectedTipY, metrics);
-
-      resolve({
-        images: {
-          original: originalUrl,
-          edge: edgeUrl,
-          heatmap: heatmapUrl,
-          contour: contourUrl,
-        },
-        metrics,
-        resolution,
-      });
-    };
-
-    img.onerror = () => reject(new Error('Unable to load micrograph image'));
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to load micrograph image'));
     img.src = src;
   });
+}
+
+function drawCroppedToCanvas(
+  img: HTMLImageElement,
+  cropBox?: CropBox | null
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; origW: number; origH: number } {
+  const origW = img.naturalWidth || 400;
+  const origH = img.naturalHeight || 400;
+  const canvas = document.createElement('canvas');
+  canvas.width = ANALYSIS_SIZE;
+  canvas.height = ANALYSIS_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  if (cropBox && cropBox.w > 0.05 && cropBox.h > 0.05) {
+    const sx = Math.max(0, Math.round(cropBox.x * origW));
+    const sy = Math.max(0, Math.round(cropBox.y * origH));
+    const sw = Math.max(16, Math.min(origW - sx, Math.round(cropBox.w * origW)));
+    const sh = Math.max(16, Math.min(origH - sy, Math.round(cropBox.h * origH)));
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, ANALYSIS_SIZE, ANALYSIS_SIZE);
+  } else {
+    ctx.drawImage(img, 0, 0, ANALYSIS_SIZE, ANALYSIS_SIZE);
+  }
+  return { canvas, ctx, origW, origH };
+}
+
+function segmentElectrodeCanvas(
+  ctx: CanvasRenderingContext2D,
+  cannyThreshold: number
+): SegmentedTool {
+  const s = ANALYSIS_SIZE;
+  const imgData = ctx.getImageData(0, 0, s, s);
+  const px = imgData.data;
+  const gray = new Float32Array(s * s);
+  for (let i = 0; i < px.length; i += 4) {
+    gray[i / 4] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+  }
+
+  // Border polarity detection (brightfield vs darkfield optical scan)
+  let borderSum = 0;
+  let borderCnt = 0;
+  for (let x = 0; x < s; x++) {
+    borderSum += gray[x] + gray[(s - 1) * s + x];
+    borderCnt += 2;
+  }
+  const brightBackground = borderSum / borderCnt > 128;
+
+  const mask = new Uint8Array(s * s);
+  for (let i = 0; i < gray.length; i++) {
+    mask[i] = brightBackground ? (gray[i] < 130 ? 255 : 0) : gray[i] > 75 ? 255 : 0;
+  }
+
+  const edges = new Uint8Array(s * s);
+  let edgePixels = 0;
+  let sobelSumFg = 0;
+  let fgPixels = 0;
+
+  for (let y = 1; y < s - 1; y++) {
+    for (let x = 1; x < s - 1; x++) {
+      const idx = y * s + x;
+      const gx =
+        -gray[(y - 1) * s + (x - 1)] + gray[(y - 1) * s + (x + 1)] -
+        2 * gray[y * s + (x - 1)] + 2 * gray[y * s + (x + 1)] -
+        gray[(y + 1) * s + (x - 1)] + gray[(y + 1) * s + (x + 1)];
+      const gy =
+        -gray[(y - 1) * s + (x - 1)] - 2 * gray[(y - 1) * s + x] - gray[(y - 1) * s + (x + 1)] +
+        gray[(y + 1) * s + (x - 1)] + 2 * gray[(y + 1) * s + x] + gray[(y + 1) * s + (x + 1)];
+      const mag = Math.sqrt(gx * gx + gy * gy);
+      if (mag > cannyThreshold) {
+        edges[idx] = 255;
+        edgePixels++;
+      }
+      if (mask[idx] > 0) {
+        fgPixels++;
+        sobelSumFg += mag;
+      }
+    }
+  }
+
+  const rowWidths = new Int32Array(s);
+  for (let y = 0; y < s; y++) {
+    let cnt = 0;
+    for (let x = 0; x < s; x++) {
+      if (mask[y * s + x] > 0) cnt++;
+    }
+    rowWidths[y] = cnt;
+  }
+
+  const upperWidths: number[] = [];
+  for (let y = Math.floor(s * 0.2); y < Math.floor(s * 0.55); y++) {
+    if (rowWidths[y] > 8) upperWidths.push(rowWidths[y]);
+  }
+  upperWidths.sort((a, b) => a - b);
+  const shaftWidthPx =
+    upperWidths.length > 0 ? upperWidths[Math.floor(upperWidths.length / 2)] : s * 0.35;
+
+  const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
+  let tipY = Math.floor(s * 0.85);
+  for (let y = s - 4; y >= Math.floor(s * 0.15); y--) {
+    if (rowWidths[y] >= minTipWidth) {
+      tipY = y;
+      break;
+    }
+  }
+
+  let tipSum = 0;
+  let tipCnt = 0;
+  for (let y = Math.max(0, tipY - 18); y < Math.max(1, tipY - 3); y++) {
+    if (rowWidths[y] > 4) {
+      tipSum += rowWidths[y];
+      tipCnt++;
+    }
+  }
+  const tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+
+  const widthDrop = Math.max(0, shaftWidthPx - tipWidthPx);
+  const spanY = Math.max(12, tipY - Math.floor(s * 0.35));
+  const taperDeg = Number(
+    Math.min(15, Math.max(0.1, (Math.atan((widthDrop / 2) / spanY) * 180) / Math.PI)).toFixed(2)
+  );
+
+  const edgeDensity = Number(((edgePixels / (s * s)) * 100).toFixed(2));
+  const roughnessRa = Number(
+    Math.min(6.5, Math.max(0.35, (fgPixels > 0 ? sobelSumFg / fgPixels : 30) / 42.0)).toFixed(2)
+  );
+
+  return {
+    rgb: imgData,
+    gray,
+    mask,
+    edges,
+    shaftWidthPx,
+    tipWidthPx,
+    tipY,
+    fgPixels,
+    edgeDensity,
+    roughnessRa,
+    taperDeg,
+  };
+}
+
+function buildEdgeOverlayDataUrl(edges: Uint8Array): string {
+  const s = ANALYSIS_SIZE;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const out = ctx.createImageData(s, s);
+  for (let i = 0; i < edges.length; i++) {
+    const p = i * 4;
+    if (edges[i] > 0) {
+      out.data[p] = 82;
+      out.data[p + 1] = 168;
+      out.data[p + 2] = 255;
+      out.data[p + 3] = 255;
+    } else {
+      out.data[p] = 10;
+      out.data[p + 1] = 12;
+      out.data[p + 2] = 16;
+      out.data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | null): string {
+  const s = ANALYSIS_SIZE;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const out = ctx.createImageData(s, s);
+  const src = used.rgb.data;
+
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const i = y * s + x;
+      const p = i * 4;
+      let r = src[p] * 0.55;
+      let g = src[p + 1] * 0.55;
+      let b = src[p + 2] * 0.55;
+
+      const isUsedFg = used.mask[i] > 0;
+      const isFreshFg = fresh ? fresh.mask[i] > 0 : false;
+      const isLost = fresh ? isFreshFg && !isUsedFg : false;
+
+      if (isLost) {
+        r = Math.min(255, r + 175);
+        g *= 0.45;
+        b *= 0.45;
+      }
+
+      // Draw boundary pixel highlights
+      const up = y > 0 ? i - s : i;
+      const dn = y < s - 1 ? i + s : i;
+      const lf = x > 0 ? i - 1 : i;
+      const rt = x < s - 1 ? i + 1 : i;
+
+      const isUsedBoundary =
+        isUsedFg && (used.mask[up] === 0 || used.mask[dn] === 0 || used.mask[lf] === 0 || used.mask[rt] === 0);
+      const isFreshBoundary =
+        fresh &&
+        isFreshFg &&
+        (fresh.mask[up] === 0 || fresh.mask[dn] === 0 || fresh.mask[lf] === 0 || fresh.mask[rt] === 0);
+
+      if (isFreshBoundary) {
+        r = 56;
+        g = 189;
+        b = 248;
+      }
+      if (isUsedBoundary) {
+        r = 239;
+        g = 68;
+        b = 68;
+      }
+
+      out.data[p] = r;
+      out.data[p + 1] = g;
+      out.data[p + 2] = b;
+      out.data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+/**
+ * Client-side fallback dual-image analyzer mirroring backend OpenCV metrology.
+ */
+export async function analyzeDualImagesClient(options: {
+  usedImageSrc: string;
+  freshImageSrc?: string | null;
+  knownDiameterMm: number;
+  referencePxLength?: number | null;
+  referenceMmLength?: number | null;
+  cannyThreshold: number;
+  cropBox?: CropBox | null;
+}): Promise<DualImageVisionResult> {
+  const usedImg = await loadImage(options.usedImageSrc);
+  const usedSurface = drawCroppedToCanvas(usedImg, options.cropBox);
+  const usedSeg = segmentElectrodeCanvas(usedSurface.ctx, options.cannyThreshold);
+
+  let freshSeg: SegmentedTool | null = null;
+  if (options.freshImageSrc) {
+    const freshImg = await loadImage(options.freshImageSrc);
+    const freshSurface = drawCroppedToCanvas(freshImg, options.cropBox);
+    freshSeg = segmentElectrodeCanvas(freshSurface.ctx, options.cannyThreshold);
+  }
+
+  let mmPerPx: number;
+  let calibrationMode: 'calibrated' | 'estimated';
+  let calibrationNote: string;
+
+  if (
+    options.referencePxLength &&
+    options.referenceMmLength &&
+    options.referencePxLength > 5 &&
+    options.referenceMmLength > 0
+  ) {
+    const scaleFactor = ANALYSIS_SIZE / Math.max(1, usedSurface.origW);
+    const effectivePx = options.referencePxLength * scaleFactor;
+    mmPerPx = options.referenceMmLength / Math.max(1, effectivePx);
+    calibrationMode = 'calibrated';
+    calibrationNote = `Calibrated from user reference (${options.referenceMmLength.toFixed(
+      3
+    )} mm over ${options.referencePxLength.toFixed(1)} px).`;
+  } else if (freshSeg && options.knownDiameterMm > 0 && freshSeg.shaftWidthPx > 10) {
+    mmPerPx = options.knownDiameterMm / freshSeg.shaftWidthPx;
+    calibrationMode = 'calibrated';
+    calibrationNote = `Calibrated using fresh reference shaft width (${options.knownDiameterMm.toFixed(3)} mm).`;
+  } else {
+    mmPerPx = options.knownDiameterMm / Math.max(20, usedSeg.shaftWidthPx);
+    calibrationMode = 'estimated';
+    calibrationNote = 'Uncalibrated image: scale estimated from assumed electrode diameter.';
+  }
+
+  let initialDiameterMm: number;
+  let usedDiameterMm: number;
+  let diameterReductionMm: number;
+  let tipRecessionMm: number;
+  let visibleMaterialLossPct: number;
+  let profileChangePct: number;
+
+  if (freshSeg) {
+    initialDiameterMm = Number((freshSeg.tipWidthPx * mmPerPx).toFixed(4));
+    usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
+    diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
+    const tipRecessionPx = Math.max(0, freshSeg.tipY - usedSeg.tipY);
+    tipRecessionMm = Number((tipRecessionPx * mmPerPx).toFixed(4));
+
+    let lostPixels = 0;
+    let freshPixels = 0;
+    let xorPixels = 0;
+    for (let i = 0; i < freshSeg.mask.length; i++) {
+      const f = freshSeg.mask[i] > 0;
+      const u = usedSeg.mask[i] > 0;
+      if (f) freshPixels++;
+      if (f && !u) lostPixels++;
+      if (f !== u) xorPixels++;
+    }
+    const denom = Math.max(1, freshPixels);
+    visibleMaterialLossPct = Number(Math.min(95, Math.max(0, (lostPixels / denom) * 100)).toFixed(2));
+    profileChangePct = Number(Math.min(100, Math.max(0, (xorPixels / denom) * 100)).toFixed(2));
+  } else {
+    initialDiameterMm = Number(options.knownDiameterMm.toFixed(4));
+    usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
+    diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
+    const nominalTipY = Math.floor(ANALYSIS_SIZE * 0.88);
+    const tipRecessionPx = Math.max(0, nominalTipY - usedSeg.tipY);
+    tipRecessionMm = Number(Math.min(0.45, Math.max(0.002, tipRecessionPx * mmPerPx)).toFixed(4));
+    const nominalArea = Math.max(1, usedSeg.shaftWidthPx * (ANALYSIS_SIZE * 0.65));
+    visibleMaterialLossPct = Number(
+      Math.min(65, Math.max(0.5, (1 - usedSeg.fgPixels / nominalArea) * 35)).toFixed(2)
+    );
+    profileChangePct = visibleMaterialLossPct;
+  }
+
+  const cornerRoundingUm = Number(
+    Math.min(140, Math.max(10, 14 + tipRecessionMm * 310 + diameterReductionMm * 190)).toFixed(1)
+  );
+  const radiusMm = Math.max(0.05, initialDiameterMm / 2);
+  const wearVolumeMm3 = Number(
+    (Math.PI * radiusMm * radiusMm * Math.max(tipRecessionMm, diameterReductionMm * 0.5) * 0.85).toFixed(5)
+  );
+  const wearPercentage = Number(Math.min(150, Math.max(0, (tipRecessionMm / 0.25) * 100)).toFixed(1));
+
+  const characteristics: string[] = [];
+  if (tipRecessionMm >= 0.05) characteristics.push(`Tip recession (${tipRecessionMm.toFixed(3)} mm)`);
+  if (diameterReductionMm >= 0.015) characteristics.push(`Tip diameter reduction (${diameterReductionMm.toFixed(3)} mm)`);
+  if (cornerRoundingUm >= 30) characteristics.push(`Corner arc rounding (${cornerRoundingUm.toFixed(1)} µm)`);
+  if (usedSeg.taperDeg >= 2) characteristics.push(`Flank taper formation (${usedSeg.taperDeg.toFixed(1)}°)`);
+  if (usedSeg.roughnessRa >= 2.2) characteristics.push(`Elevated surface roughness (Ra ${usedSeg.roughnessRa.toFixed(2)} µm)`);
+  if (characteristics.length === 0) characteristics.push('Sharp tip profile with minimal boundary wear');
+
+  return {
+    width: usedSurface.origW,
+    height: usedSurface.origH,
+    has_fresh_reference: freshSeg !== null,
+    calibration_mode: calibrationMode,
+    calibration_note: calibrationNote,
+    calibration_scale_mm_per_px: Number(mmPerPx.toFixed(6)),
+    initial_diameter_mm: initialDiameterMm,
+    used_diameter_mm: usedDiameterMm,
+    diameter_reduction_mm: diameterReductionMm,
+    tip_recession_mm: tipRecessionMm,
+    corner_rounding_um: cornerRoundingUm,
+    side_taper_deg: usedSeg.taperDeg,
+    wear_volume_mm3: wearVolumeMm3,
+    visible_material_loss_pct: visibleMaterialLossPct,
+    profile_change_pct: profileChangePct,
+    wear_percentage: wearPercentage,
+    roughness_ra: usedSeg.roughnessRa,
+    edge_density: usedSeg.edgeDensity,
+    characteristics,
+    edge_overlay_b64: buildEdgeOverlayDataUrl(usedSeg.edges),
+    wear_overlay_b64: buildWearOverlayDataUrl(usedSeg, freshSeg),
+    opencv_accelerated: false,
+  };
 }

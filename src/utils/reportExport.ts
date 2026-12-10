@@ -1,199 +1,179 @@
 import * as XLSX from 'xlsx';
-import { WearStage } from '@/types/analysis';
+import { WearCategory } from '@/types/analysis';
 
 export interface ReportExportPayload {
   reportId: string;
+  projectTitle: string;
+  toolId: string;
+  experimentId: string;
+  experimentDate: string;
   studentName: string;
   rollNumber: string;
   projectGuide: string;
   department: string;
-  customObservations: string;
-  fileName: string;
-  resolution: string;
-  stage: WearStage;
-  wearMm: number;
-  rulPct: number;
-  roughnessRa: number;
-  areaLossPct: number;
-  solidity: number;
+  conclusion: string;
+  calibrationMode: string;
+  initialDiameterMm: number;
+  usedDiameterMm: number;
+  diameterReductionMm: number;
   tipRecessionMm: number;
   cornerRoundingUm: number;
   sideTaperDeg: number;
   wearVolumeMm3: number;
-  wearMode: string;
-  pittingCount: number;
+  wearPercentage: number;
+  roughnessRa: number;
+  aiClassification: WearCategory;
+  classificationConfidence: number | null;
+  rulRemainingMin: number | null;
+  rulPercentage: number | null;
+  rulMethod: string;
+  maintenanceAction: string;
+  maintenancePriority: string;
+  maintenanceReason: string;
   voltage: number;
   dutyCycle: number;
   pulseOn: number;
   electrolyte: number;
   feedRate: number;
   machiningTime: number;
-  modelR2: number | string;
-  modelRmse: number | string;
-  accuracy: number | string;
+  freshImageData?: string | null;
+  usedImageData?: string | null;
+  overlayImageData?: string | null;
 }
 
 export function exportReportToExcel(data: ReportExportPayload): string {
   const wb = XLSX.utils.book_new();
 
   const summaryData = [
-    ['STUDENT PROJECT EXPERIMENTAL REPORT - ECDM TOOL WEAR MODELING'],
-    ['Project Title', 'Sub-Micron Tool Wear Prediction in Electrochemical Discharge Machining'],
-    ['Generated On', new Date().toLocaleString()],
+    ['ECDM//PULSE — POST-EXPERIMENT TOOL WEAR ASSESSMENT REPORT'],
+    ['Project Title', data.projectTitle],
     ['Report ID', data.reportId],
-    ['Student Investigator', data.studentName],
+    ['Tool ID', data.toolId],
+    ['Experiment ID', data.experimentId],
+    ['Experiment Date', data.experimentDate],
+    ['Investigator', data.studentName],
     ['Roll / Student ID', data.rollNumber],
-    ['Faculty Project Guide', data.projectGuide],
-    ['Department / Institution', data.department],
+    ['Faculty Guide', data.projectGuide],
+    ['Department', data.department],
     [''],
-    ['UPLOADED IMAGE SPECIMEN DETAILS'],
-    ['Image File Name', data.fileName],
-    ['Image Resolution', data.resolution],
-    ['Evaluated Tool Wear Stage', data.stage],
-    ['Predicted Linear Tool Wear (mm)', data.wearMm],
-    ['Remaining Useful Life (RUL %)', `${data.rulPct}%`],
-    ['Surface Roughness (Ra um)', data.roughnessRa],
-    ['Electrode Area Loss (%)', `${data.areaLossPct}%`],
-    ['Shape Solidity Ratio', data.solidity],
+    ['WEAR MEASUREMENTS', `Scale Status: ${data.calibrationMode.toUpperCase()}`],
+    ['Initial Tip Diameter (mm)', data.initialDiameterMm],
+    ['Used Tip Diameter (mm)', data.usedDiameterMm],
+    ['Diameter Reduction (mm)', data.diameterReductionMm],
+    ['Tip Recession (mm)', data.tipRecessionMm],
+    ['Corner Rounding (µm)', data.cornerRoundingUm],
+    ['Flank Taper Angle (deg)', data.sideTaperDeg],
+    ['Ablated Wear Volume (mm³)', data.wearVolumeMm3],
+    ['Wear Percentage (%)', `${data.wearPercentage}%`],
+    ['Surface Roughness Ra (µm)', data.roughnessRa],
     [''],
-    ['ADVANCED TOOL WEAR DETECTION & METROLOGY'],
-    ['Detected Tool Wear Mode', data.wearMode],
-    ['Tip Recession Loss (ΔL mm)', data.tipRecessionMm],
-    ['Corner Rounding Radius (rc µm)', data.cornerRoundingUm],
-    ['Flank Taper Angle (θ deg)', `${data.sideTaperDeg}°`],
-    ['Ablated Volume Deficit (ΔV mm³)', data.wearVolumeMm3],
-    ['Spark Pitting Density (pits/mm²)', data.pittingCount],
-    [''],
-    ['STUDENT OBSERVATIONS & VERDICT'],
-    ['Analysis Verdict', data.customObservations],
+    ['AI CLASSIFICATION, RUL & MAINTENANCE'],
+    ['AI Classification', data.aiClassification],
+    ['Classification Confidence', data.classificationConfidence !== null ? `${data.classificationConfidence}%` : 'Rule-based (No ML confidence claimed)'],
+    ['Estimated Remaining Time (min)', data.rulRemainingMin ?? '--'],
+    ['Estimated Remaining Life (%)', data.rulPercentage !== null ? `${data.rulPercentage}%` : '--'],
+    ['RUL Estimation Method', data.rulMethod],
+    ['Maintenance Action', data.maintenanceAction],
+    ['Maintenance Priority', data.maintenancePriority],
+    ['Maintenance Reason', data.maintenanceReason],
+    ['Engineering Conclusion', data.conclusion],
   ];
-  const wsSummary = XLSX.utils.aoa_to_sheet(summaryData);
 
   const paramsData = [
-    ['EXPERIMENTAL MACHINE PARAMETERS (ECDM PROCESS)'],
-    ['Parameter', 'Experimental Value', 'Unit', 'Standard Research Range'],
-    ['Discharge Voltage', data.voltage, 'V', '40 - 65 V'],
-    ['Duty Cycle (Ton / Period)', data.dutyCycle, '%', '30 - 60 %'],
-    ['Pulse-On Time', data.pulseOn, 'us', '20 - 70 us'],
-    ['Electrolyte Concentration (NaOH)', data.electrolyte, 'wt%', '15 - 25 wt%'],
-    ['Z-Axis Feed Rate', data.feedRate, 'um/s', '5 - 15 um/s'],
-    ['Machining Time', data.machiningTime, 'minutes', '0 - 60 min'],
+    ['EXPERIMENTAL MACHINING PARAMETERS'],
+    ['Parameter', 'Recorded Value', 'Unit'],
+    ['Discharge Voltage', data.voltage, 'V'],
+    ['Duty Cycle', data.dutyCycle, '%'],
+    ['Pulse-On Time', data.pulseOn, 'µs'],
+    ['Electrolyte Concentration (NaOH)', data.electrolyte, 'wt%'],
+    ['Z-Axis Feed Rate', data.feedRate, 'µm/s'],
+    ['Machining Duration', data.machiningTime, 'min'],
   ];
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryData);
   const wsParams = XLSX.utils.aoa_to_sheet(paramsData);
+  wsSummary['!cols'] = [{ wch: 34 }, { wch: 52 }];
+  wsParams['!cols'] = [{ wch: 34 }, { wch: 20 }, { wch: 12 }];
 
-  const mlData = [
-    ['MACHINE LEARNING VALIDATION & PREDICTIONS'],
-    ['Model Metric', 'Observed Value', 'Project Target', 'Validation Status'],
-    ['Primary Model', 'XGBoost Regressor (v2.4)', 'Ensemble Decision Trees', 'Validated'],
-    ['Correlation Coefficient (R²)', data.modelR2, '> 0.900', 'Passed'],
-    ['Root Mean Squared Error (RMSE)', `${data.modelRmse} mm`, '< 0.025 mm', 'Optimal'],
-    ['Wear Classification Accuracy', `${data.accuracy}%`, '> 90.0%', 'Passed'],
-  ];
-  const wsML = XLSX.utils.aoa_to_sheet(mlData);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Wear Assessment');
+  XLSX.utils.book_append_sheet(wb, wsParams, 'Experiment Parameters');
 
-  wsSummary['!cols'] = [{ wch: 32 }, { wch: 48 }];
-  wsParams['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 12 }, { wch: 25 }];
-  wsML['!cols'] = [{ wch: 32 }, { wch: 22 }, { wch: 20 }, { wch: 18 }];
-
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'Project Summary');
-  XLSX.utils.book_append_sheet(wb, wsParams, 'Machine Parameters');
-  XLSX.utils.book_append_sheet(wb, wsML, 'ML Model Accuracy');
-
-  const cleanName = data.fileName.replace(/\.[^/.]+$/, '');
-  const outName = `ECDM_Project_Report_${cleanName}.xlsx`;
+  const outName = `ECDM_Report_${data.experimentId || data.toolId}.xlsx`.replace(/\s+/g, '_');
   XLSX.writeFile(wb, outName);
   return outName;
 }
 
 export function exportReportToWord(data: ReportExportPayload): string {
-  const statusColor = data.stage === 'Fresh' ? '#16a34a' : data.stage === 'Normal' ? '#2563eb' : '#dc2626';
-  const cleanName = data.fileName.replace(/\.[^/.]+$/, '');
+  const statusColor =
+    data.aiClassification === 'Fresh'
+      ? '#16a34a'
+      : data.aiClassification === 'Normal Wear'
+        ? '#2563eb'
+        : data.aiClassification === 'Moderate Wear'
+          ? '#d97706'
+          : '#dc2626';
+
+  const imgTag = (src: string | null | undefined, label: string) =>
+    src
+      ? `<td width="33%" style="text-align:center;vertical-align:top;"><img src="${src}" width="160" height="160" style="border:1pt solid #d1d5db;"/><br/><span style="font-size:8.5pt;color:#4b5563;">${label}</span></td>`
+      : `<td width="33%" style="text-align:center;vertical-align:middle;color:#9ca3af;font-size:9pt;border:1pt solid #e5e7eb;height:140px;">${label}<br/>(Not uploaded)</td>`;
 
   const wordHtml = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
     <head>
       <meta charset="utf-8">
-      <title>Student Project Lab Report - ${data.reportId}</title>
+      <title>ECDM//PULSE Lab Report - ${data.reportId}</title>
       <style>
-        body { font-family: 'Calibri', 'Segoe UI', Arial, sans-serif; margin: 40px; color: #1f2937; }
-        h1 { color: #111827; font-size: 20pt; margin-bottom: 3pt; border-bottom: 2pt solid #111827; padding-bottom: 5pt; }
-        .sub-head { font-size: 10.5pt; color: #4b5563; margin-bottom: 18pt; text-transform: uppercase; letter-spacing: 0.5px; }
-        .badge { display: inline-block; background-color: ${statusColor}; color: #ffffff; padding: 4pt 10pt; font-weight: bold; font-size: 10pt; border-radius: 3pt; margin-bottom: 12pt; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 16pt; font-size: 10pt; }
-        th { background-color: #f3f4f6; color: #111827; text-align: left; padding: 7pt 9pt; border: 1pt solid #d1d5db; font-weight: bold; }
-        td { padding: 6pt 9pt; border: 1pt solid #e5e7eb; }
-        tr:nth-child(even) td { background-color: #fafafa; }
-        .section-head { font-size: 12pt; font-weight: bold; color: #111827; margin-top: 16pt; margin-bottom: 5pt; border-left: 3pt solid #2563eb; padding-left: 6pt; }
-        .observations { background-color: #f9fafb; border: 1pt solid #d1d5db; padding: 10pt; margin-top: 8pt; font-size: 10pt; line-height: 1.5; }
-        .sign-table { width: 100%; margin-top: 35pt; border: none; }
-        .sign-table td { border: none; padding: 10pt 0; vertical-align: top; }
-        .sign-line { border-top: 1pt solid #374151; width: 85%; margin-top: 30pt; font-size: 9.5pt; color: #4b5563; }
+        body { font-family: 'Calibri', Arial, sans-serif; margin: 36px; color: #1f2937; }
+        h1 { color: #111827; font-size: 18pt; margin-bottom: 4pt; border-bottom: 2pt solid #111827; padding-bottom: 4pt; }
+        .sub { font-size: 10pt; color: #4b5563; margin-bottom: 12pt; }
+        .badge { display: inline-block; background-color: ${statusColor}; color: #fff; padding: 4pt 10pt; font-weight: bold; font-size: 10pt; margin-bottom: 12pt; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 14pt; font-size: 9.5pt; }
+        th { background-color: #f3f4f6; text-align: left; padding: 6pt 8pt; border: 1pt solid #d1d5db; }
+        td { padding: 6pt 8pt; border: 1pt solid #e5e7eb; }
+        .sec { font-size: 11.5pt; font-weight: bold; color: #111827; margin-top: 14pt; margin-bottom: 6pt; border-left: 3pt solid #2563eb; padding-left: 6pt; }
+        .box { background-color: #f9fafb; border: 1pt solid #d1d5db; padding: 10pt; font-size: 9.5pt; line-height: 1.45; }
       </style>
     </head>
     <body>
-      <h1>STUDENT PROJECT EXPERIMENTAL REPORT</h1>
-      <div class="sub-head">ECDM Tool Wear Prediction &amp; Modeling // ${data.reportId}</div>
-      <div class="badge">TOOL WEAR STAGE: ${data.stage.toUpperCase()}</div>
+      <h1>${data.projectTitle}</h1>
+      <div class="sub">Report ID: <b>${data.reportId}</b> &nbsp;|&nbsp; Tool ID: <b>${data.toolId}</b> &nbsp;|&nbsp; Experiment ID: <b>${data.experimentId}</b> &nbsp;|&nbsp; Date: ${data.experimentDate}</div>
+      <div class="badge">CLASSIFICATION: ${data.aiClassification.toUpperCase()}</div>
 
-      <div class="section-head">1. Project &amp; Student Information</div>
+      <div class="sec">1. Investigator &amp; Experiment Details</div>
       <table>
-        <tr><th width="30%">Project Title</th><td width="70%"><b>Sub-Micron Tool Wear Prediction in ECDM</b></td></tr>
-        <tr><th>Student Researcher</th><td><b>${data.studentName}</b></td></tr>
-        <tr><th>Roll / Student ID</th><td>${data.rollNumber}</td></tr>
-        <tr><th>Project Guide / Advisor</th><td>${data.projectGuide}</td></tr>
-        <tr><th>Department</th><td>${data.department}</td></tr>
-        <tr><th>Date of Analysis</th><td>${new Date().toLocaleDateString()}</td></tr>
-      </table>
-
-      <div class="section-head">2. Uploaded Micrograph &amp; Tool Health Analysis</div>
-      <table>
-        <tr><th width="35%">Analyzed Image File</th><td width="65%"><b>${data.fileName}</b> (${data.resolution})</td></tr>
-        <tr><td>Predicted Linear Wear</td><td><b>${data.wearMm.toFixed(3)} mm</b></td></tr>
-        <tr><td>Remaining Useful Life (RUL)</td><td><b>${data.rulPct.toFixed(1)}%</b></td></tr>
-        <tr><td>Surface Roughness (Ra)</td><td>${data.roughnessRa.toFixed(2)} µm</td></tr>
-        <tr><td>Electrode Area Loss</td><td>${data.areaLossPct.toFixed(1)}%</td></tr>
-        <tr><td>Shape Solidity Ratio</td><td>${data.solidity.toFixed(3)}</td></tr>
-      </table>
-
-      <div class="section-head">3. Tool Wear Detection &amp; Profile Metrology</div>
-      <table>
-        <tr><th width="35%">Detected Wear Mode</th><td width="65%"><b>${data.wearMode}</b></td></tr>
-        <tr><td>Tip Recession Loss (ΔL)</td><td><b>${data.tipRecessionMm.toFixed(3)} mm</b> (Critical Threshold: 0.250 mm)</td></tr>
-        <tr><td>Corner Rounding Radius (rc)</td><td><b>${data.cornerRoundingUm} µm</b> (Reference Fresh: ~14.0 µm)</td></tr>
-        <tr><td>Flank Taper Angle (θ)</td><td><b>${data.sideTaperDeg}°</b></td></tr>
-        <tr><td>Ablated Volume Deficit (ΔV)</td><td><b>${data.wearVolumeMm3} mm³</b></td></tr>
-        <tr><td>Micro-Spark Pitting Density</td><td><b>${data.pittingCount} pits/mm²</b></td></tr>
-      </table>
-
-      <div class="section-head">4. Machine Process Parameters</div>
-      <table>
-        <tr><th>Discharge Voltage</th><td>${data.voltage} V</td><th>Duty Cycle</th><td>${data.dutyCycle}%</td></tr>
+        <tr><th width="25%">Investigator</th><td width="25%">${data.studentName}</td><th width="25%">Roll / ID</th><td width="25%">${data.rollNumber}</td></tr>
+        <tr><th>Faculty Guide</th><td>${data.projectGuide}</td><th>Department</th><td>${data.department}</td></tr>
+        <tr><th>Applied Voltage</th><td>${data.voltage} V</td><th>Duty Cycle</th><td>${data.dutyCycle}%</td></tr>
         <tr><th>Pulse-On Time</th><td>${data.pulseOn} µs</td><th>Electrolyte (NaOH)</th><td>${data.electrolyte} wt%</td></tr>
-        <tr><th>Feed Rate</th><td>${data.feedRate} µm/s</td><th>Machining Time</th><td>${data.machiningTime} minutes</td></tr>
+        <tr><th>Feed Rate</th><td>${data.feedRate} µm/s</td><th>Machining Duration</th><td>${data.machiningTime} min</td></tr>
       </table>
 
-      <div class="section-head">5. Machine Learning Accuracy Results</div>
+      <div class="sec">2. Fresh, Used &amp; Detected Wear Overlay Images</div>
+      <table><tr>
+        ${imgTag(data.freshImageData, 'Fresh Reference Tool')}
+        ${imgTag(data.usedImageData, 'Used Tool Scan')}
+        ${imgTag(data.overlayImageData, 'Detected Wear Overlay')}
+      </tr></table>
+
+      <div class="sec">3. Wear Measurement Table (${data.calibrationMode.toUpperCase()})</div>
       <table>
-        <tr><th>Primary ML Model</th><td>XGBoost Regressor (v2.4)</td><th>Correlation (R²)</th><td><b>${data.modelR2}</b></td></tr>
-        <tr><th>Prediction Error (RMSE)</th><td><b>${data.modelRmse} mm</b></td><th>Stage Accuracy</th><td><b>${data.accuracy}%</b></td></tr>
+        <tr><th width="35%">Initial Tip Diameter</th><td width="15%">${data.initialDiameterMm} mm</td><th width="35%">Used Tip Diameter</th><td width="15%">${data.usedDiameterMm} mm</td></tr>
+        <tr><th>Diameter Reduction</th><td>${data.diameterReductionMm} mm</td><th>Tip Recession</th><td><b>${data.tipRecessionMm} mm</b></td></tr>
+        <tr><th>Corner Rounding</th><td>${data.cornerRoundingUm} µm</td><th>Flank Taper Angle</th><td>${data.sideTaperDeg}°</td></tr>
+        <tr><th>Wear Percentage</th><td><b>${data.wearPercentage}%</b></td><th>Surface Roughness Ra</th><td>${data.roughnessRa} µm</td></tr>
       </table>
 
-      <div class="section-head">6. Student Project Findings &amp; Observations</div>
-      <div class="observations">
-        <b>Conclusion &amp; Action:</b><br/>
-        ${data.customObservations}
-      </div>
-
-      <table class="sign-table">
-        <tr>
-          <td width="50%">
-            <div class="sign-line">Student Researcher Signature<br/><b>${data.studentName}</b></div>
-          </td>
-          <td width="50%">
-            <div class="sign-line">Faculty Guide / Evaluator Signature<br/>Grade / Feedback: ____________________</div>
-          </td>
-        </tr>
+      <div class="sec">4. AI Classification, RUL &amp; Maintenance Recommendation</div>
+      <table>
+        <tr><th width="30%">Wear Category</th><td width="70%"><b>${data.aiClassification}</b> (Confidence: ${data.classificationConfidence !== null ? `${data.classificationConfidence}%` : 'Rule-based / unvalidated'})</td></tr>
+        <tr><th>Remaining Useful Life</th><td>${data.rulRemainingMin ?? '--'} min (${data.rulPercentage ?? '--'}%) — <i>${data.rulMethod}</i></td></tr>
+        <tr><th>Maintenance Action</th><td><b>${data.maintenanceAction}</b> (Priority: ${data.maintenancePriority})</td></tr>
+        <tr><th>Justification</th><td>${data.maintenanceReason}</td></tr>
       </table>
+
+      <div class="sec">5. Engineering Conclusion</div>
+      <div class="box">${data.conclusion}</div>
     </body>
     </html>
   `;
@@ -202,7 +182,7 @@ export function exportReportToWord(data: ReportExportPayload): string {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const outName = `ECDM_Project_Report_${cleanName}.doc`;
+  const outName = `ECDM_Report_${data.experimentId || data.toolId}.doc`.replace(/\s+/g, '_');
   a.download = outName;
   document.body.appendChild(a);
   a.click();

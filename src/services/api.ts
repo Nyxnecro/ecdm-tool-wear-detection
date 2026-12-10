@@ -1,40 +1,78 @@
-/**
- * api.ts — Decoupled Backend Service & Client-Side Metrology Client
- * Enables dual-mode resilience:
- * 1. Online: Connects to high-performance Python FastAPI + OpenCV + XGBoost backend
- * 2. Standalone: Seamlessly falls back to HTML5 Canvas DIP & client metrology engine if backend is offline
- */
+import {
+  AnalyticsSummary,
+  BackendModelStatus,
+  ClassificationResult,
+  CropBox,
+  DualImageVisionResult,
+  ExperimentRecord,
+  MaintenancePlanItem,
+  ProcessParams,
+  RulPredictionResult,
+  ToolPassport,
+  WearCategory,
+} from '@/types/analysis';
+import { analyzeDualImagesClient } from '@/utils/dipEngine';
+import {
+  buildBaselineClassification,
+  estimateRulClient,
+  getMaintenanceRecommendation,
+} from '@/utils/wearPhysics';
 
-export interface BackendStatus {
+export interface BackendStatusResponse {
   connected: boolean;
   engine?: string;
-  is_trained?: boolean;
-  trained_count?: number;
-  r2?: number;
-  rmse?: number | null;
-  accuracy?: number | null;
-  status_text?: string;
-}
-
-export interface AnalysisParams {
-  voltage: number;
-  dutyCycle: number;
-  pulseOn: number;
-  electrolyte: number;
-  feedRate: number;
-  machiningTime: number;
-  cannyLow?: number;
-  cannyHigh?: number;
+  model?: BackendModelStatus;
+  database?: {
+    real_experiments: number;
+    sample_experiments: number;
+  };
 }
 
 const DEFAULT_BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
+const LOCAL_TOOLS_KEY = 'ecdm_tools_v3';
+const LOCAL_EXPS_KEY = 'ecdm_experiments_v3';
 
-class MetrologyApiClient {
+function readLocalExps(): ExperimentRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    localStorage.removeItem('ecdm_experiments_v2');
+    const items: ExperimentRecord[] = JSON.parse(localStorage.getItem(LOCAL_EXPS_KEY) || '[]');
+    return items.filter((e) => !e.is_sample);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalExps(exps: ExperimentRecord[]) {
+  localStorage.setItem(LOCAL_EXPS_KEY, JSON.stringify(exps));
+}
+
+function readLocalTools(): ToolPassport[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    localStorage.removeItem('ecdm_tools_v2');
+    const items: ToolPassport[] = JSON.parse(localStorage.getItem(LOCAL_TOOLS_KEY) || '[]');
+    return items.filter((t) => !t.is_sample);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalTools(tools: ToolPassport[]) {
+  localStorage.setItem(LOCAL_TOOLS_KEY, JSON.stringify(tools));
+}
+
+async function dataUrlToFile(dataUrl: string, fileName: string): Promise<File> {
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return new File([blob], fileName, { type: blob.type || 'image/png' });
+}
+
+class EcdmApiClient {
   private baseUrl: string = DEFAULT_BACKEND_URL;
-  private isOnline: boolean = false;
+  private isOnline = false;
 
   constructor() {
-    // Check if user saved a custom backend URL in localStorage
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ecdm_backend_url');
       if (saved) this.baseUrl = saved;
@@ -45,114 +83,458 @@ class MetrologyApiClient {
     return this.baseUrl;
   }
 
-  public setBaseUrl(url: string) {
+  public setBaseUrl(url: string): void {
     this.baseUrl = url.replace(/\/+$/, '');
     if (typeof window !== 'undefined') {
       localStorage.setItem('ecdm_backend_url', this.baseUrl);
     }
   }
 
-  /**
-   * Health check to detect whether Python backend is reachable.
-   * Uses short timeout to prevent UI lag.
-   */
-  public async checkHealth(): Promise<BackendStatus> {
+  public getIsOnline(): boolean {
+    return this.isOnline;
+  }
+
+  public async checkHealth(): Promise<BackendStatusResponse> {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 1800);
-
-      const res = await fetch(`${this.baseUrl}/api/status`, {
-        signal: controller.signal,
-      });
+      const res = await fetch(`${this.baseUrl}/api/status`, { signal: controller.signal });
       clearTimeout(timeoutId);
-
       if (res.ok) {
         const data = await res.json();
         this.isOnline = true;
         return {
           connected: true,
           engine: data.engine,
-          is_trained: data.model?.is_trained,
-          trained_count: data.model?.trained_count,
-          r2: data.model?.r2,
-          rmse: data.model?.rmse,
-          accuracy: data.model?.accuracy,
-          status_text: data.model?.status_text,
+          model: data.model,
+          database: data.database,
         };
       }
     } catch {
-      // Backend not running / unreachable
+      // Backend unreachable -> fallback mode
     }
-
     this.isOnline = false;
     return { connected: false };
   }
 
-  public getIsOnline(): boolean {
-    return this.isOnline;
-  }
+  public async analyzeImages(input: {
+    usedImageSrc: string;
+    freshImageSrc?: string | null;
+    toolId: string;
+    knownDiameterMm: number;
+    referencePxLength?: number | null;
+    referenceMmLength?: number | null;
+    params: ProcessParams;
+    cannyLow: number;
+    cropBox?: CropBox | null;
+  }): Promise<{
+    vision: DualImageVisionResult;
+    classification: ClassificationResult;
+    rul: RulPredictionResult;
+    source: 'backend' | 'browser';
+  }> {
+    if (this.isOnline) {
+      try {
+        const form = new FormData();
+        form.append('used_file', await dataUrlToFile(input.usedImageSrc, 'used_tool.png'));
+        if (input.freshImageSrc) {
+          form.append('fresh_file', await dataUrlToFile(input.freshImageSrc, 'fresh_tool.png'));
+        }
+        form.append('tool_id', input.toolId);
+        form.append('known_diameter_mm', String(input.knownDiameterMm));
+        if (input.referencePxLength) form.append('reference_px_length', String(input.referencePxLength));
+        if (input.referenceMmLength) form.append('reference_mm_length', String(input.referenceMmLength));
+        form.append('voltage', String(input.params.voltage));
+        form.append('duty_cycle', String(input.params.dutyCycle));
+        form.append('pulse_on', String(input.params.pulseOn));
+        form.append('electrolyte', String(input.params.electrolyte));
+        form.append('feed_rate', String(input.params.feedRate));
+        form.append('machining_time', String(input.params.machiningTime));
+        form.append('canny_low', String(input.cannyLow));
+        form.append('canny_high', String(Math.min(240, input.cannyLow * 3)));
+        if (input.cropBox) {
+          form.append('crop_x', String(input.cropBox.x));
+          form.append('crop_y', String(input.cropBox.y));
+          form.append('crop_w', String(input.cropBox.w));
+          form.append('crop_h', String(input.cropBox.h));
+        }
 
-  /**
-   * Call backend to analyze an image with OpenCV + ML
-   */
-  public async analyzeMicrograph(file: File, params: AnalysisParams) {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('voltage', params.voltage.toString());
-    formData.append('duty_cycle', params.dutyCycle.toString());
-    formData.append('pulse_on', params.pulseOn.toString());
-    formData.append('electrolyte', params.electrolyte.toString());
-    formData.append('feed_rate', params.feedRate.toString());
-    formData.append('machining_time', params.machiningTime.toString());
-    if (params.cannyLow) formData.append('canny_low', params.cannyLow.toString());
-    if (params.cannyHigh) formData.append('canny_high', params.cannyHigh.toString());
+        const res = await fetch(`${this.baseUrl}/api/analyze-images`, { method: 'POST', body: form });
+        if (res.ok) {
+          const data = await res.json();
+          return {
+            vision: data.vision,
+            classification: data.classification,
+            rul: data.rul,
+            source: 'backend',
+          };
+        }
+      } catch (err) {
+        console.warn('Backend analyze-images unavailable, using browser canvas processor', err);
+      }
+    }
 
-    const res = await fetch(`${this.baseUrl}/api/analyze`, {
-      method: 'POST',
-      body: formData,
+    const vision = await analyzeDualImagesClient({
+      usedImageSrc: input.usedImageSrc,
+      freshImageSrc: input.freshImageSrc,
+      knownDiameterMm: input.knownDiameterMm,
+      referencePxLength: input.referencePxLength,
+      referenceMmLength: input.referenceMmLength,
+      cannyThreshold: input.cannyLow,
+      cropBox: input.cropBox,
     });
 
+    const allExps = await this.listExperiments({ includeSamples: false, toolId: input.toolId });
+    const classification = buildBaselineClassification(vision.tip_recession_mm);
+    const rul = estimateRulClient(vision.tip_recession_mm, input.params, 0.25, allExps);
+
+    return { vision, classification, rul, source: 'browser' };
+  }
+
+  public async predictRul(input: {
+    toolId?: string;
+    currentWearMm: number;
+    params: ProcessParams;
+    wearLimitMm: number;
+  }): Promise<RulPredictionResult> {
+    if (this.isOnline) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/predict-rul`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tool_id: input.toolId,
+            current_wear_mm: input.currentWearMm,
+            machining_duration_min: input.params.machiningTime,
+            voltage_v: input.params.voltage,
+            duty_cycle: input.params.dutyCycle,
+            pulse_on_us: input.params.pulseOn,
+            electrolyte_wt_pct: input.params.electrolyte,
+            feed_rate_um_s: input.params.feedRate,
+            wear_limit_mm: input.wearLimitMm,
+          }),
+        });
+        if (res.ok) return await res.json();
+      } catch {
+        // Fallback below
+      }
+    }
+    const history = input.toolId
+      ? await this.listExperiments({ includeSamples: false, toolId: input.toolId })
+      : [];
+    return estimateRulClient(input.currentWearMm, input.params, input.wearLimitMm, history);
+  }
+
+  public async listExperiments(filters?: {
+    includeSamples?: boolean;
+    search?: string;
+    category?: string;
+    toolId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<ExperimentRecord[]> {
+    const includeSamples = filters?.includeSamples ?? true;
+    if (this.isOnline) {
+      try {
+        const params = new URLSearchParams();
+        params.set('include_samples', String(includeSamples));
+        if (filters?.search) params.set('search', filters.search);
+        if (filters?.category && filters.category !== 'All') params.set('category', filters.category);
+        if (filters?.toolId) params.set('tool_id', filters.toolId);
+        if (filters?.dateFrom) params.set('date_from', filters.dateFrom);
+        if (filters?.dateTo) params.set('date_to', filters.dateTo);
+        const res = await fetch(`${this.baseUrl}/api/experiments?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          return data.experiments || [];
+        }
+      } catch {
+        // Fallback to localStorage
+      }
+    }
+
+    let items = readLocalExps();
+    if (!includeSamples) items = items.filter((e) => !e.is_sample);
+    if (filters?.search) {
+      const q = filters.search.toLowerCase();
+      items = items.filter(
+        (e) =>
+          e.experiment_id.toLowerCase().includes(q) ||
+          e.tool_id.toLowerCase().includes(q) ||
+          (e.notes || '').toLowerCase().includes(q)
+      );
+    }
+    if (filters?.category && filters.category !== 'All') {
+      items = items.filter((e) => e.ai_classification === filters.category);
+    }
+    if (filters?.toolId) items = items.filter((e) => e.tool_id === filters.toolId);
+    if (filters?.dateFrom) items = items.filter((e) => e.experiment_date >= filters.dateFrom!);
+    if (filters?.dateTo) items = items.filter((e) => e.experiment_date <= filters.dateTo!);
+    return items.sort((a, b) => b.experiment_date.localeCompare(a.experiment_date));
+  }
+
+  public async saveExperiment(record: ExperimentRecord): Promise<ExperimentRecord> {
+    if (this.isOnline) {
+      const res = await fetch(`${this.baseUrl}/api/experiments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Failed to save experiment (${res.status})`);
+      }
+      const data = await res.json();
+      return data.experiment;
+    }
+
+    const exps = readLocalExps();
+    if (exps.some((e) => e.experiment_id === record.experiment_id)) {
+      throw new Error(`Experiment ID '${record.experiment_id}' already exists.`);
+    }
+    const now = new Date().toISOString();
+    const saved = { ...record, created_at: now, updated_at: now };
+    exps.unshift(saved);
+    writeLocalExps(exps);
+
+    // Ensure tool passport exists locally
+    const tools = readLocalTools();
+    if (!tools.some((t) => t.tool_id === record.tool_id)) {
+      tools.unshift({
+        tool_id: record.tool_id,
+        material: 'Tungsten Carbide (WC-Co)',
+        initial_diameter_mm: record.initial_diameter_mm,
+        initial_length_mm: 25,
+        wear_limit_mm: 0.25,
+        fresh_image_data: record.fresh_image_data ?? null,
+        notes: '',
+        is_sample: record.is_sample,
+        created_at: now,
+        total_experiments: 1,
+      });
+      writeLocalTools(tools);
+    }
+    return saved;
+  }
+
+  public async updateExperiment(experimentId: string, updates: Partial<ExperimentRecord>): Promise<ExperimentRecord> {
+    if (this.isOnline) {
+      const res = await fetch(`${this.baseUrl}/api/experiments/${encodeURIComponent(experimentId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      if (!res.ok) throw new Error(`Failed to update experiment (${res.status})`);
+      const data = await res.json();
+      return data.experiment;
+    }
+
+    const exps = readLocalExps();
+    const idx = exps.findIndex((e) => e.experiment_id === experimentId);
+    if (idx === -1) throw new Error('Experiment not found');
+    exps[idx] = { ...exps[idx], ...updates, updated_at: new Date().toISOString() };
+    writeLocalExps(exps);
+    return exps[idx];
+  }
+
+  public async deleteExperiment(experimentId: string): Promise<void> {
+    if (this.isOnline) {
+      const res = await fetch(`${this.baseUrl}/api/experiments/${encodeURIComponent(experimentId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`Failed to delete experiment (${res.status})`);
+      return;
+    }
+    const exps = readLocalExps().filter((e) => e.experiment_id !== experimentId);
+    writeLocalExps(exps);
+  }
+
+  public async listTools(includeSamples = true): Promise<ToolPassport[]> {
+    if (this.isOnline) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/tools?include_samples=${includeSamples}`);
+        if (res.ok) {
+          const data = await res.json();
+          return data.tools || [];
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    const exps = readLocalExps();
+    let tools = readLocalTools();
+    if (!includeSamples) tools = tools.filter((t) => !t.is_sample);
+    return tools.map((t) => {
+      const history = exps
+        .filter((e) => e.tool_id === t.tool_id)
+        .sort((a, b) => b.experiment_date.localeCompare(a.experiment_date));
+      return {
+        ...t,
+        total_experiments: history.length,
+        latest_experiment: history[0] || null,
+        experiments: [...history].reverse(),
+      };
+    });
+  }
+
+  public async upsertTool(tool: Partial<ToolPassport> & { tool_id: string }): Promise<ToolPassport> {
+    if (this.isOnline) {
+      const res = await fetch(`${this.baseUrl}/api/tools`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(tool),
+      });
+      if (!res.ok) throw new Error('Failed to save tool passport');
+      const data = await res.json();
+      return data.tool;
+    }
+
+    const tools = readLocalTools();
+    const idx = tools.findIndex((t) => t.tool_id === tool.tool_id);
+    if (idx >= 0) {
+      tools[idx] = { ...tools[idx], ...tool };
+    } else {
+      tools.unshift({
+        tool_id: tool.tool_id,
+        material: tool.material || 'Tungsten Carbide (WC-Co)',
+        initial_diameter_mm: tool.initial_diameter_mm ?? 0.5,
+        initial_length_mm: tool.initial_length_mm ?? 25,
+        wear_limit_mm: tool.wear_limit_mm ?? 0.25,
+        fresh_image_data: tool.fresh_image_data ?? null,
+        notes: tool.notes || '',
+        is_sample: Boolean(tool.is_sample),
+        created_at: new Date().toISOString(),
+        total_experiments: 0,
+      });
+    }
+    writeLocalTools(tools);
+    const list = await this.listTools(true);
+    return list.find((t) => t.tool_id === tool.tool_id)!;
+  }
+
+  public async getMaintenancePlan(includeSamples = true): Promise<MaintenancePlanItem[]> {
+    if (this.isOnline) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/maintenance-plan?include_samples=${includeSamples}`);
+        if (res.ok) {
+          const data = await res.json();
+          return data.items || [];
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    const tools = await this.listTools(includeSamples);
+    const plan: MaintenancePlanItem[] = [];
+    for (const t of tools) {
+      const latest = t.latest_experiment;
+      if (!latest) continue;
+      const isIndicative = latest.rul_method !== 'experimental-regression';
+      const rec = getMaintenanceRecommendation(
+        latest.ai_classification,
+        latest.tip_recession_mm,
+        latest.rul_remaining_min ?? null,
+        t.wear_limit_mm,
+        isIndicative
+      );
+      plan.push({
+        tool_id: t.tool_id,
+        material: t.material,
+        experiment_id: latest.experiment_id,
+        experiment_date: latest.experiment_date,
+        condition: latest.ai_classification,
+        measured_wear_mm: latest.tip_recession_mm,
+        wear_percentage: latest.wear_percentage,
+        rul_remaining_min: latest.rul_remaining_min,
+        rul_percentage: latest.rul_percentage,
+        is_indicative_rul: isIndicative,
+        recommendation: rec.action,
+        priority: rec.priority,
+        reason: rec.reason,
+        is_sample: t.is_sample,
+      });
+    }
+    const rank: Record<string, number> = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+    return plan.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9));
+  }
+
+  public async getAnalyticsSummary(includeSamples = true): Promise<AnalyticsSummary> {
+    if (this.isOnline) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/analytics/summary?include_samples=${includeSamples}`);
+        if (res.ok) return await res.json();
+      } catch {
+        // Fallback
+      }
+    }
+
+    const exps = await this.listExperiments({ includeSamples });
+    const tools = await this.listTools(includeSamples);
+    const total = exps.length;
+    const avgWear = total > 0 ? Number((exps.reduce((s, e) => s + e.tip_recession_mm, 0) / total).toFixed(4)) : 0;
+    const rulVals = exps.map((e) => e.rul_percentage).filter((v): v is number => v !== null && v !== undefined);
+    const avgRul = rulVals.length > 0 ? Number((rulVals.reduce((s, v) => s + v, 0) / rulVals.length).toFixed(1)) : null;
+
+    const dist: Record<WearCategory, number> = {
+      Fresh: 0,
+      'Normal Wear': 0,
+      'Moderate Wear': 0,
+      'Critical Wear': 0,
+    };
+    for (const e of exps) {
+      if (e.ai_classification in dist) dist[e.ai_classification]++;
+    }
+
+    return {
+      total_experiments: total,
+      total_tools: tools.length,
+      average_wear_mm: avgWear,
+      average_rul_pct: avgRul,
+      distribution: dist,
+      normal_count: dist.Fresh + dist['Normal Wear'],
+      inspection_count: dist['Moderate Wear'],
+      critical_count: dist['Critical Wear'],
+      includes_sample_data: exps.some((e) => e.is_sample),
+    };
+  }
+
+  public async trainPrototypeCsv(): Promise<BackendModelStatus> {
+    const res = await fetch(`${this.baseUrl}/api/ml/train-prototype`, { method: 'POST' });
     if (!res.ok) {
-      throw new Error(`Backend error: ${res.statusText}`);
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Prototype training requires Python FastAPI backend.');
     }
-    return await res.json();
+    const data = await res.json();
+    return data.model_status;
   }
 
-  /**
-   * Train backend regressor on batch of micrographs
-   */
-  public async trainOnBatch(files: File[], params: AnalysisParams) {
-    const formData = new FormData();
-    for (const file of files) {
-      formData.append('files', file);
-    }
-    formData.append('voltage', params.voltage.toString());
-    formData.append('duty_cycle', params.dutyCycle.toString());
-    formData.append('pulse_on', params.pulseOn.toString());
-    formData.append('electrolyte', params.electrolyte.toString());
-    formData.append('feed_rate', params.feedRate.toString());
-    formData.append('machining_time', params.machiningTime.toString());
-
-    const res = await fetch(`${this.baseUrl}/api/train`, {
-      method: 'POST',
-      body: formData,
-    });
-
+  public async trainOnExperiments(): Promise<BackendModelStatus> {
+    const res = await fetch(`${this.baseUrl}/api/ml/train-experiments`, { method: 'POST' });
     if (!res.ok) {
-      throw new Error(`Backend training error: ${res.statusText}`);
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Experiment training failed.');
     }
-    return await res.json();
+    const data = await res.json();
+    return data.model_status;
   }
 
-  /**
-   * Reset backend model to untrained baseline
-   */
-  public async resetModel() {
-    const res = await fetch(`${this.baseUrl}/api/reset`, {
+  public async resetModel(): Promise<BackendModelStatus> {
+    const res = await fetch(`${this.baseUrl}/api/ml/reset`, { method: 'POST' });
+    const data = await res.json();
+    return data.model_status;
+  }
+
+  public async downloadPdfReport(payload: Record<string, any>): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/api/reports/pdf`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
-    return await res.json();
+    if (!res.ok) throw new Error('Backend PDF generation failed');
+    return await res.blob();
   }
 }
 
-export const metrologyApi = new MetrologyApiClient();
+export const ecdmApi = new EcdmApiClient();
