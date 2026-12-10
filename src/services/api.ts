@@ -28,7 +28,7 @@ export interface BackendStatusResponse {
   };
 }
 
-const DEFAULT_BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
+const DEFAULT_BACKEND_URL = ((import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
 const LOCAL_TOOLS_KEY = 'ecdm_tools_v3';
 const LOCAL_EXPS_KEY = 'ecdm_experiments_v3';
 
@@ -97,7 +97,7 @@ class EcdmApiClient {
   public async checkHealth(): Promise<BackendStatusResponse> {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1800);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       const res = await fetch(`${this.baseUrl}/api/status`, { signal: controller.signal });
       clearTimeout(timeoutId);
       if (res.ok) {

@@ -93,6 +93,12 @@ export default function App() {
 
   useEffect(() => {
     void refreshWorkspaceData();
+    const timer = setInterval(() => {
+      if (!ecdmApi.getIsOnline()) {
+        void refreshWorkspaceData();
+      }
+    }, 20000);
+    return () => clearInterval(timer);
   }, [refreshWorkspaceData]);
 
   const handleExperimentSaved = async (record: ExperimentRecord) => {
@@ -195,6 +201,7 @@ export default function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         backendConnected={backendConnected}
+        onReconnectBackend={refreshWorkspaceData}
       />
 
       <main className="flex-1">

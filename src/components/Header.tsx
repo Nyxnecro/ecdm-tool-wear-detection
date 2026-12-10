@@ -11,11 +11,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { WorkspaceTab } from '@/types/analysis';
+import { ecdmApi } from '@/services/api';
 
 interface HeaderProps {
   activeTab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
   backendConnected: boolean;
+  onReconnectBackend?: () => Promise<void>;
 }
 
 const NAV_TABS: { id: WorkspaceTab; label: string; icon: React.FC<{ className?: string }> }[] = [
@@ -31,8 +33,12 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onTabChange,
   backendConnected,
+  onReconnectBackend,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showApiModal, setShowApiModal] = useState(false);
+  const [urlInput, setUrlInput] = useState(ecdmApi.getBaseUrl());
+  const [isConnecting, setIsConnecting] = useState(false);
 
   useEffect(() => {
     document.body.style.overflow = mobileMenuOpen ? 'hidden' : '';
@@ -45,6 +51,17 @@ export const Header: React.FC<HeaderProps> = ({
     onTabChange(tab);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlInput.trim()) return;
+    setIsConnecting(true);
+    ecdmApi.setBaseUrl(urlInput.trim());
+    if (onReconnectBackend) {
+      await onReconnectBackend();
+    }
+    setIsConnecting(false);
   };
 
   return (
@@ -87,14 +104,61 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* Subtle Connection Indicator */}
-          <div className="hidden md:flex items-center gap-2 font-mono text-[11px] text-neutral-400 flex-shrink-0">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                backendConnected ? 'bg-emerald-400' : 'bg-neutral-500'
-              }`}
-            />
-            <span>{backendConnected ? 'API Connected' : 'Local Mode'}</span>
+          {/* Clickable Connection Indicator */}
+          <div className="relative hidden md:flex items-center flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setUrlInput(ecdmApi.getBaseUrl());
+                setShowApiModal((v) => !v);
+              }}
+              className="flex items-center gap-2 font-mono text-[11px] text-neutral-300 hover:text-white px-2.5 py-1 border border-white/10 hover:border-white/25 bg-[#09090b] transition-colors"
+              title="Click to inspect or change Backend API URL"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  backendConnected ? 'bg-emerald-400' : 'bg-neutral-500'
+                }`}
+              />
+              <span>{backendConnected ? 'API Connected' : 'Local Mode'}</span>
+            </button>
+
+            {showApiModal && (
+              <form
+                onSubmit={handleConnect}
+                className="absolute right-0 top-10 w-80 p-4 bg-[#0c0c0e] border border-white/20 shadow-2xl space-y-3 font-mono text-xs z-50"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-white font-semibold">Backend API URL</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowApiModal(false)}
+                    className="text-neutral-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="https://your-app.onrender.com"
+                  className="w-full bg-black border border-white/20 px-2.5 py-1.5 text-white text-[11px] focus:outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[10px] ${backendConnected ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {backendConnected ? 'Connected' : 'Not reachable yet'}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={isConnecting}
+                    className="px-3 py-1 bg-white text-black font-semibold text-[11px] hover:opacity-90"
+                  >
+                    {isConnecting ? 'Checking...' : 'Connect'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           {/* Mobile Menu Toggle */}
