@@ -1,152 +1,90 @@
-# ⚡ Sub-Micron Tool Wear Detection & RUL Prediction in ECDM
+# ECDM//PULSE — Post-Experiment Tool Wear Assessment & Predictive Maintenance
 
 [![React](https://img.shields.io/badge/React-18.3-61dafb.svg?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-6.0-646cff.svg?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.11-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-38bdf8.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![Model R²](https://img.shields.io/badge/Model_Fit_(R²)-0.935-success.svg)](#machine-learning-performance)
-[![RMSE](https://img.shields.io/badge/Wear_Error_(RMSE)-0.0179_mm-blue.svg)](#machine-learning-performance)
 
-An engineering research platform for in-situ optical **tool wear detection**, edge profile metrology, and **Remaining Useful Life (RUL)** prediction in **Electrochemical Discharge Machining (ECDM)**.
+**ECDM//PULSE** is a full-stack engineering research platform for **post-experiment tool wear measurement, AI wear classification, Remaining Useful Life (RUL) estimation, Digital Tool Passports, and laboratory reporting** in **Electrochemical Discharge Machining (ECDM)**.
 
-Developed as a Final Year Engineering Student Project (Department of Mechanical Engineering).
+Developed as a Final Year Mechanical Engineering Project.
 
 ---
 
-## 📌 Project Overview
+## Project Scope & Workflow
 
-**Electrochemical Discharge Machining (ECDM)** is a hybrid non-traditional machining process used to fabricate micro-holes, channels, and micro-structures on non-conductive, brittle materials like borosilicate glass, quartz, and engineering ceramics. 
+This platform is designed strictly for **post-experiment assessment and predictive maintenance** (not continuous live machine monitoring or hardware control):
 
-During high-voltage micro-spark discharges across the dielectric gas film:
-- The cylindrical micro-electrode undergoes severe **thermal ablation**, **corner rounding**, and **tip recession**.
-- Unmonitored tool degradation causes micro-hole taper error, overcut, and catastrophic tool failure.
-
-This project delivers an automated computer-vision and machine-learning solution to:
-1. Detect and segment micro-electrode boundaries from optical micrographs.
-2. Measure sub-micron dimensional wear parameters ($\Delta L$, $r_c$, $\theta$, $\Delta V$).
-3. Accurately predict tool wear and Remaining Useful Life (RUL %) across experimental parameters.
-4. Auto-generate comprehensive laboratory inspection reports with **Excel (.xlsx)**, **Word (.doc)**, and **PDF** exports.
+1. Perform ECDM machining experiments and collect fresh and used electrode micrographs.
+2. Record experimental machining parameters (duration, voltage, duty cycle, pulse-on time, electrolyte concentration, and feed rate).
+3. Upload fresh reference and used tool images (`PNG`, `JPG`, `JPEG`, `TIFF`) and run calibrated or estimated computer-vision wear inspection.
+4. Classify electrode condition (`Fresh`, `Normal Wear`, `Moderate Wear`, `Critical Wear`), inspect wear overlays, and compare with prior experiments.
+5. Estimate Remaining Useful Life (RUL) and receive explainable predictive maintenance actions.
+6. Persist experiments and tool lifecycles in SQLite (`backend/ecdm_experiments.db`), explore analytics charts, and export **PDF**, **Excel (`.xlsx`)**, and **Word (`.doc`)** lab reports.
 
 ---
 
-## ✨ Key Features
+## Core Modules
 
-### 1. Computer Vision Tool Wear Detection Overlay
-- **Nominal CAD Reference Baseline**: Shows the original, unworn cylindrical electrode boundary ($\varnothing 500\,\mu\text{m}$).
-- **Detected Worn Edge Contour**: Sub-pixel edge tracking highlighting tip recession, flank taper, and corner ablation.
-- **Detected Wear Deficit Mask**: Translucent hatched overlay indicating the exact region where electrode material was stripped by spark discharges.
-- **On-Canvas HUD Callouts**: Real-time dimension arrows for Tip Loss ($\Delta L$), Corner Curvature ($r_c$), and Taper Angle ($\theta$).
-
-### 2. Multi-Stage Digital Image Processing (DIP)
-- **Canny / Sobel Gradient Spatial Filtering**: Edge density extraction with adaptive sensitivity slider.
-- **Morphology Operations**: In-browser Dilation (+2px), Erosion (-2px), and Binary threshold segmentation.
-- **Thermal Jet Surface Roughness Colormap**: Heatmap visualization of local micro-spark crater variance ($R_a$ index).
-
-### 3. Sub-Micron Wear Metrology Suite
-- **Tip Recession Loss ($\Delta L$)**: Linear tool shortening compared to tolerance limit ($0.250\,\text{mm}$).
-- **Corner Rounding Radius ($r_c$)**: Quantifies degradation of sharp $90^\circ$ corners due to electric field concentration.
-- **Flank Taper Wear Angle ($\theta$)**: Measures conical tool tapering caused by secondary discharges.
-- **Ablated Volume Deficit ($\Delta V$)**: Volumetric metal loss estimate ($\text{mm}^3$).
-- **Spark Pitting Density**: Surface crater defect count ($\text{pits/mm}^2$).
-- **Degradation Regime Spectrum**: Dynamic position marker across *Fresh $\to$ Normal $\to$ Accelerated $\to$ Critical* wear regimes.
-
-### 4. Machine Learning Predictive Engine
-- **Trained Models**: Evaluated and benchmarked **XGBoost Regressor**, **Random Forest**, and **Artificial Neural Networks (ANN)**.
-- **Predictive Metrics**: Fused model achieves **$R^2 = 0.935$** and an **$\text{RMSE} = 0.0179\,\text{mm}$**.
-- **Process Parameter Controls**: Interactive simulator for Voltage ($40 - 65\,\text{V}$), Duty Cycle ($30 - 60\%$), Pulse-On Time ($20 - 70\,\mu\text{s}$), Electrolyte Concentration, Feed Rate, and Machining Time.
-
-### 5. Automated Student Laboratory Report Generator
-- **Live Reactive Document**: Automatically updates when any micrograph is uploaded or parameters change.
-- **Strict A4 Print Isolation**: Only the formatted laboratory document sheet prints (all navigation, hero, controls, and footer are excluded).
-- **Multi-Format Exports**:
-  - 📊 **Excel (`.xlsx`)**: Comprehensive workbook with Specimen Details, Machine Parameters, and ML Metrics.
-  - 📝 **Word (`.doc`)**: Formatted document with embedded micrograph, metrology tables, and faculty evaluation stamp.
-  - 🖨️ **Print / PDF**: High-contrast A4 print sheet with student metadata and signatures.
+| Tab / Module | Capabilities |
+|---|---|
+| **1. Dashboard** | Live summary KPIs (experiments, tools analysed, average wear, health breakdown, average RUL), wear progression chart, condition distribution, maintenance alerts, and recent records. |
+| **2. Analyze (Image Analysis & AI)** | Side-by-side Fresh vs. Used image upload, zoom (`1.0x–3.0x`), ROI crop, 2-point pixel calibration, OpenCV/Canvas edge detection & wear-region overlay, calibrated vs. estimated dimensional table, AI classification, and experiment saving. |
+| **3. RUL & Plan** | Dedicated RUL calculator (experimental regression when `>= 3` runs exist for a tool, otherwise explicitly labelled indicative baseline) + prioritized Predictive Maintenance Planner. |
+| **4. Records (Experiment DB & Passports)** | Full CRUD experiment database (search by ID, filter by category/date, edit, delete with confirmation, side-by-side comparison) and **Digital Tool Passports** tracking complete tool lifecycles. |
+| **5. Analytics & ML** | Six interactive charts (Wear vs. Time, Wear % vs. Duration, Voltage vs. Wear, Experiment Comparison, Condition Distribution, Actual vs. Predicted) with CSV export + XGBoost & Random Forest training controls. |
+| **6. Reports** | Submission-ready A4 report builder with embedded Fresh/Used/Overlay images, parameter & wear tables, RUL chart, maintenance recommendation, and 1-click **PDF**, **Excel (`.xlsx`)**, **Word (`.doc`)**, and **Print** exports. |
 
 ---
 
-## 🛠️ Tech Stack
+## Measurement & Model Transparency
 
-- **Framework**: [React 18](https://react.dev/) + [Vite 6](https://vitejs.dev/)
-- **Language**: [TypeScript](https://www.typescriptlang.org/) (Strict typing)
-- **Styling**: [Tailwind CSS](https://tailwindcss.com/)
-- **Animations**: [Framer Motion](https://www.framer.com/motion/) + [GSAP](https://greensock.com/gsap/)
-- **Data & Excel Processing**: [SheetJS (xlsx)](https://docs.sheetjs.com/)
-- **Icons**: [Lucide React](https://lucide.dev/)
-- **Computer Vision**: HTML5 Canvas API (In-browser spatial convolution & gradient analysis)
+- **Calibrated vs. Estimated Scale**: Measurements computed against a Fresh reference shaft or 2-point pixel reference are tagged **`CALIBRATED`**; uncalibrated images are explicitly tagged **`ESTIMATED`**.
+- **No Fabricated Confidence or Accuracy**: When models are untrained, rule-based wear thresholds classify tools without claiming fake ML confidence scores. Prototype tabular training (`backend/ecdm_filtered.csv`) and real-experiment training (`>= 5` saved runs) compute genuine holdout split metrics (`R²`, `RMSE`, classification accuracy) at runtime.
+- **Indicative RUL**: Until at least 3 sequential real experimental runs exist for a Tool ID, RUL outputs are clearly flagged as an **Indicative Baseline Estimate**.
 
 ---
 
-## 🚀 Quick Start (Local Setup)
-
-The system features a **decoupled architecture** for maximum stability:
-- **Frontend**: High-speed React + TypeScript Single Page App (can run standalone anywhere or on Vercel).
-- **Backend**: Isolated Python FastAPI microservice with OpenCV and Scikit-Learn / XGBoost regressor.
-
-### 1. Run Frontend (React + Vite)
-```bash
-# In repository root:
-npm install
-npm run dev
-```
-Open [http://localhost:5173](http://localhost:5173) in your browser.
-
-### 2. Run Backend (Optional / Recommended for Heavy Dataset Training)
-```powershell
-# In backend folder:
-cd backend
-.\run.bat
-```
-Or manually:
-```bash
-cd backend
-python -m venv venv
-# On Windows:
-.\venv\Scripts\activate
-# On Linux/macOS:
-source venv/bin/activate
-
-pip install -r requirements.txt
-python -m uvicorn main:app --reload --port 8000
-```
-- **API Status**: [http://localhost:8000/api/status](http://localhost:8000/api/status)
-- **Interactive Swagger Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-*Note: If the Python backend is not running, the frontend automatically functions in **Standalone Mode** using its built-in HTML5 Canvas DIP engine and client ML models with zero downtime.*
-
----
-
-## 📂 Project Directory Structure
+## Directory Structure
 
 ```text
 ecdm-tool-wear-detection/
-├── backend/                         # Decoupled Python ML & Metrology Microservice
-│   ├── main.py                      # FastAPI REST Endpoints (CORS enabled)
-│   ├── model.py                     # ECDMToolWearModel (Gradient Boosting Regressor)
-│   ├── image_processor.py           # OpenCV DIP algorithms (tip loss, corner rounding)
-│   ├── requirements.txt             # Python dependencies
-│   ├── run.bat                      # 1-Click Windows execution script
-│   └── README.md                    # Backend documentation & cloud deployment guide
+├── backend/
+│   ├── main.py                # FastAPI REST API + CORS + startup DB initialization
+│   ├── database.py            # SQLite persistence (tools & experiments tables)
+│   ├── image_processor.py     # OpenCV dual-image Fresh vs. Used metrology & overlays
+│   ├── model.py               # XGBoost / Random Forest classification, regression & RUL
+│   ├── report_pdf.py          # fpdf2 engineering PDF generator
+│   ├── ecdm_filtered.csv      # Optional tabular reference dataset for prototype benchmarking
+│   ├── test_api.py            # End-to-end FastAPI TestClient verification suite
+│   ├── requirements.txt       # Python dependencies
+│   ├── run.bat                # Windows backend launcher
+│   └── README.md              # Backend API & cloud deployment guide
 ├── public/
-│   ├── images/                      # Reference electrode micrographs (Fresh, Normal, Critical)
-│   └── plots/                       # ML validation plots (Confusion matrices, Feature importance, R²)
+│   ├── images/                # Reference electrode micrographs
+│   └── plots/                 # Static analysis plot assets
 ├── src/
 │   ├── components/
-│   │   ├── Header.tsx               # Navigation bar & status indicators
-│   │   ├── Hero.tsx                 # Academic hero with CardSwap integration
-│   │   ├── LiveInspectionConsole.tsx # CV tool wear detection, DIP & parameter simulator
-│   │   ├── ReportMaker.tsx          # Laboratory report preview, Excel, Word & PDF export
-│   │   ├── ToolWearAnalytics.tsx    # Time-based wear progression curves & correlation
-│   │   ├── BentoGrid.tsx            # Wear stage matrix & clustering analysis
-│   │   ├── MetricsGrid.tsx          # Validated model metrics (R², RMSE, Accuracy)
-│   │   └── Footer.tsx               # Project documentation & citations
-│   ├── services/
-│   │   └── api.ts                   # Decoupled Metrology API client with auto-fallback
-│   ├── types/
-│   │   └── analysis.ts              # Shared reactive analysis data interface
-│   ├── App.tsx                      # Root application & state coordination
-│   ├── main.tsx                     # Application entry point
-│   └── index.css                    # Global design tokens & print isolation rules
+│   │   ├── Header.tsx
+│   │   ├── Footer.tsx
+│   │   ├── ReportMaker.tsx
+│   │   ├── analytics/AnalyticsTab.tsx
+│   │   ├── dashboard/DashboardTab.tsx
+│   │   ├── database/ExperimentsAndToolsTab.tsx
+│   │   ├── inspection/ImageAnalysisWorkspace.tsx
+│   │   └── rul/RulAndMaintenanceTab.tsx
+│   ├── services/api.ts        # Typed FastAPI client + browser Local Mode fallback
+│   ├── types/analysis.ts      # Unified TypeScript domain models
+│   ├── utils/
+│   │   ├── dipEngine.ts       # Browser Canvas dual-image metrology fallback
+│   │   ├── reportExport.ts    # Excel (.xlsx) & Word (.doc) export builders
+│   │   └── wearPhysics.ts     # Classification, baseline RUL & maintenance helpers
+│   ├── App.tsx
+│   ├── index.css
+│   └── main.tsx
+├── render.yaml                # Render Blueprint for one-click FastAPI deployment
+├── index.html
 ├── package.json
 ├── tailwind.config.js
 ├── tsconfig.json
@@ -155,21 +93,48 @@ ecdm-tool-wear-detection/
 
 ---
 
-## 🔬 Experimental Research Parameters
+## Local Development Setup
 
-| Parameter | Symbol | Research Range | Unit |
-|---|---|---|---|
-| Discharge Voltage | $V$ | $40 - 65$ | $\text{V}$ |
-| Duty Cycle | $\eta$ | $30 - 60$ | $\%$ |
-| Pulse-On Time | $T_{on}$ | $20 - 70$ | $\mu\text{s}$ |
-| Electrolyte (NaOH) | $C$ | $15 - 25$ | $\text{wt}\%$ |
-| Tool Feed Rate | $v_f$ | $5 - 15$ | $\mu\text{m/s}$ |
-| Electrode Diameter | $\varnothing$ | $500$ | $\mu\text{m}$ |
+### 1. Start the Backend (FastAPI + SQLite + OpenCV + XGBoost)
+```bash
+cd backend
+python -m venv venv
+# Windows:
+.\venv\Scripts\activate
+# macOS / Linux:
+source venv/bin/activate
+
+pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
+```
+- API Status: [http://localhost:8000/api/status](http://localhost:8000/api/status)
+- Swagger Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+- Run verification tests: `python backend/test_api.py`
+
+### 2. Start the Frontend (React + Vite)
+```bash
+npm install
+npm run dev
+```
+Open [http://localhost:5173](http://localhost:5173).
+
+*Note: If the FastAPI backend is offline, the frontend automatically falls back to **Local Mode** using browser `localStorage` and HTML5 Canvas processing.*
 
 ---
 
-## 👨‍🎓 Author & Acknowledgments
+## Cloud Deployment (Vercel Frontend + Render Backend)
 
-- **Student Researcher**: [Nyxnecro](https://github.com/Nyxnecro)
-- **Academic Focus**: Micro-Machining, Electrochemical Discharge Machining (ECDM), Computer Vision Metrology, Predictive Maintenance.
-- **Institution**: Department of Mechanical Engineering (Final Year Project).
+1. **Deploy Backend on Render**:
+   - In [Render](https://dashboard.render.com/), click **New + → Blueprint** (or **Web Service**) and connect this repository.
+   - `render.yaml` automatically configures `rootDir: backend`, `pip install -r requirements.txt`, `uvicorn main:app --host 0.0.0.0 --port $PORT`, and Python `3.11.9`.
+2. **Connect Vercel Frontend**:
+   - In your Vercel Project → **Settings → Environment Variables**, add:
+     - `VITE_BACKEND_URL` = `https://<your-render-service>.onrender.com` *(no trailing slash)*
+   - Redeploy in Vercel so the frontend connects to the live FastAPI backend (`API Connected`).
+
+---
+
+## Author
+
+- **Repository**: [Nyxnecro/ecdm-tool-wear-detection](https://github.com/Nyxnecro/ecdm-tool-wear-detection)
+- **Discipline**: Department of Mechanical Engineering — ECDM Micro-Machining & Predictive Maintenance
