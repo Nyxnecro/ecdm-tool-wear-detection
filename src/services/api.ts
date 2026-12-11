@@ -216,8 +216,9 @@ class EcdmApiClient {
     });
 
     const allExps = await this.listExperiments({ includeSamples: false, toolId: input.toolId });
-    const classification = buildBaselineClassification(vision.tip_recession_mm);
-    const rul = estimateRulClient(vision.tip_recession_mm, input.params, 0.25, allExps);
+    const effectiveWear = vision.effective_wear_mm ?? vision.tip_recession_mm;
+    const classification = buildBaselineClassification(effectiveWear);
+    const rul = estimateRulClient(effectiveWear, input.params, 0.25, allExps);
 
     return { vision, classification, rul, source: 'browser' };
   }

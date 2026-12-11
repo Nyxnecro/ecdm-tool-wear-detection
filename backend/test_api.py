@@ -106,6 +106,35 @@ def run_checks() -> None:
         assert img_data["vision"]["sobel_b64"].startswith("data:image/png;base64,")
         assert img_data["vision"]["threshold_b64"].startswith("data:image/png;base64,")
         assert "SOBEL" in img_data["vision"]["processing_summary"]
+        assert img_data["vision"]["wear_percentage"] > 20.0
+        assert img_data["classification"]["ai_classification"] != "Fresh"
+
+        # 5b. Upward-pointing dark-background SEM micrograph (necked worn tip vs un-worn upward fresh shaft)
+        import io as _io
+        import numpy as _np
+        from PIL import Image as _Image
+
+        fresh_arr = _np.full((240, 240, 3), 60, dtype=_np.uint8)
+        fresh_arr[35:240, 75:165] = 175
+        used_arr = _np.full((240, 240, 3), 60, dtype=_np.uint8)
+        used_arr[120:240, 75:165] = 175  # intact lower shaft
+        used_arr[70:120, 108:132] = 175  # severely necked & receded upward tip
+        b1, b2 = _io.BytesIO(), _io.BytesIO()
+        _Image.fromarray(fresh_arr).save(b1, format="PNG")
+        _Image.fromarray(used_arr).save(b2, format="PNG")
+        r_up = client.post(
+            "/api/analyze-images",
+            files={
+                "fresh_file": ("fresh_up.png", b1.getvalue(), "image/png"),
+                "used_file": ("used_up.png", b2.getvalue(), "image/png"),
+            },
+            data={"tool_id": "TEST-TOOL-999", "known_diameter_mm": "0.5"},
+        )
+        assert r_up.status_code == 200, r_up.text
+        up_data = r_up.json()
+        assert up_data["vision"]["tip_recession_mm"] > 0.08, up_data["vision"]
+        assert up_data["vision"]["diameter_reduction_mm"] > 0.20, up_data["vision"]
+        assert up_data["classification"]["ai_classification"] == "Critical Wear", up_data["classification"]
 
         # 6. Prototype CSV training + PDF Export
         r_proto = client.post("/api/ml/train-prototype")

@@ -890,9 +890,14 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
                   </span>
                 </div>
                 <div className="text-right font-mono">
-                  <span className="text-xs text-neutral-400 block">Tip Recession</span>
+                  <span className="text-xs text-neutral-400 block">
+                    {bundle.vision.effective_wear_mm !== undefined &&
+                    bundle.vision.effective_wear_mm > bundle.vision.tip_recession_mm + 0.005
+                      ? 'Effective Wear'
+                      : 'Tip Recession'}
+                  </span>
                   <span className="text-lg font-semibold text-white">
-                    {bundle.vision.tip_recession_mm.toFixed(3)} mm
+                    {(bundle.vision.effective_wear_mm ?? bundle.vision.tip_recession_mm).toFixed(3)} mm
                   </span>
                 </div>
               </div>

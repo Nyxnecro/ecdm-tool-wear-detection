@@ -93,9 +93,10 @@ def _segment_electrode(
         sobel_norm = np.clip((sobel_mag / max(1.0, float(np.max(sobel_mag)))) * 255.0, 0, 255).astype(np.uint8)
         sobel_binary = ((sobel_norm > max(20, canny_low)).astype(np.uint8)) * 255
 
-        # Auto-orient polarity: if border background is bright (backlit optical micrograph), invert foreground
-        border_vals = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]])
-        bright_bg = float(np.mean(border_vals)) > 128.0
+        # Determine background polarity from left/right margins (skipping top/bottom SEM caption strips)
+        y_lo, y_hi = int(h * 0.08), max(int(h * 0.10), int(h * 0.88))
+        lr_border = np.concatenate([gray[y_lo:y_hi, 1:5].ravel(), gray[y_lo:y_hi, max(1, w - 5) : w - 1].ravel()])
+        bright_bg = float(np.median(lr_border)) > 128.0
 
         if threshold_mode == "manual":
             t_flag = cv2.THRESH_BINARY_INV if bright_bg else cv2.THRESH_BINARY
@@ -118,6 +119,34 @@ def _segment_electrode(
         else:
             mask = binary
 
+        # Sanity flip: electrode must never occupy the entire surrounding frame / left+right background edges
+        lr_edge_fg = float(np.mean(np.concatenate([mask[:, 1] > 0, mask[:, -2] > 0])))
+        total_fg_ratio = float(np.count_nonzero(mask)) / max(1, mask.size)
+        if total_fg_ratio > 0.65 or (lr_edge_fg > 0.55 and total_fg_ratio > 0.35):
+            mask = 255 - mask
+
+        # Connected-component filter: drop tiny speckles and thin full-width SEM text/scale bars
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if num_labels > 1:
+            valid_areas: List[Tuple[int, int]] = []
+            for lbl in range(1, num_labels):
+                comp_w = int(stats[lbl, cv2.CC_STAT_WIDTH])
+                comp_h = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+                comp_area = int(stats[lbl, cv2.CC_STAT_AREA])
+                is_caption_bar = comp_w > int(w * 0.78) and comp_h < int(h * 0.14)
+                if not is_caption_bar:
+                    valid_areas.append((lbl, comp_area))
+            if not valid_areas:
+                valid_areas = [(lbl, int(stats[lbl, cv2.CC_STAT_AREA])) for lbl in range(1, num_labels)]
+            max_area = max(area for _, area in valid_areas)
+            keep_min = max(35, int(max_area * 0.08))
+            cleaned = np.zeros_like(mask)
+            for lbl, area in valid_areas:
+                if area >= keep_min:
+                    cleaned[labels == lbl] = 255
+            if np.count_nonzero(cleaned) > 0:
+                mask = cleaned
+
         if edge_method == "sobel":
             edges = sobel_binary
         elif edge_method == "combined":
@@ -127,14 +156,19 @@ def _segment_electrode(
 
         # Optional erosion on edge mask if user specifically selected erosion
         if morphology_mode == "erosion" and edge_method != "sobel":
-            # Thin/clean isolated edge speckles using morphological gradient of eroded mask
             eroded_grad = cv2.morphologyEx(mask, cv2.MORPH_GRADIENT, kernel)
             edges = cv2.bitwise_or(edges, eroded_grad)
     else:
         gray = np.dot(rgb[..., :3], [0.299, 0.587, 0.114]).astype(np.uint8)
-        bright_bg = float(np.mean(np.concatenate([gray[0, :], gray[-1, :]]))) > 128.0
+        y_lo, y_hi = int(h * 0.08), max(int(h * 0.10), int(h * 0.88))
+        lr_border = np.concatenate([gray[y_lo:y_hi, 1:5].ravel(), gray[y_lo:y_hi, max(1, w - 5) : w - 1].ravel()])
+        bright_bg = float(np.median(lr_border)) > 128.0
         t_val = int(manual_threshold) if threshold_mode == "manual" else _otsu_threshold_numpy(gray)
         mask = ((gray < t_val) if bright_bg else (gray > t_val)).astype(np.uint8) * 255
+        lr_edge_fg = float(np.mean(np.concatenate([mask[:, 1] > 0, mask[:, -2] > 0])))
+        total_fg_ratio = float(np.count_nonzero(mask)) / max(1, mask.size)
+        if total_fg_ratio > 0.65 or (lr_edge_fg > 0.55 and total_fg_ratio > 0.35):
+            mask = 255 - mask
 
         gx = np.abs(np.diff(gray.astype(np.float64), axis=1, prepend=gray[:, :1]))
         gy = np.abs(np.diff(gray.astype(np.float64), axis=0, prepend=gray[:1, :]))
@@ -147,30 +181,64 @@ def _segment_electrode(
     fg = mask > 0
     row_widths = np.sum(fg, axis=1)
 
-    upper_rows = row_widths[int(h * 0.20) : int(h * 0.55)]
-    nonzero_upper = upper_rows[upper_rows > 8]
-    shaft_width_px = float(np.median(nonzero_upper)) if len(nonzero_upper) > 0 else float(w * 0.35)
+    # Detect electrode orientation: base at top ('down') vs base at bottom ('up')
+    top_slice = row_widths[int(h * 0.05) : int(h * 0.25)]
+    bot_slice = row_widths[int(h * 0.75) : int(h * 0.95)]
+    top_nz = top_slice[top_slice > 4]
+    bot_nz = bot_slice[bot_slice > 4]
+    top_w = float(np.mean(top_nz)) if len(top_nz) >= 3 else 0.0
+    bot_w = float(np.mean(bot_nz)) if len(bot_nz) >= 3 else 0.0
 
-    min_tip_row_px = max(6.0, shaft_width_px * 0.15)
-    tip_y = int(h * 0.85)
-    for y in range(h - 4, int(h * 0.15), -1):
-        if row_widths[y] >= min_tip_row_px:
-            tip_y = y
-            break
+    if bot_w > top_w * 1.15:
+        orientation = "up"
+    elif top_w > bot_w * 1.15:
+        orientation = "down"
+    else:
+        top_touch = int(np.sum(fg[:5, :]))
+        bot_touch = int(np.sum(fg[-5:, :]))
+        orientation = "up" if bot_touch > top_touch else "down"
 
-    tip_band_start = max(0, tip_y - 18)
-    tip_band_end = max(tip_band_start + 1, tip_y - 3)
-    tip_band_widths = row_widths[tip_band_start:tip_band_end]
-    nonzero_tip = tip_band_widths[tip_band_widths > 4]
-    tip_width_px = float(np.mean(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+    if orientation == "up":
+        shaft_rows = row_widths[int(h * 0.55) : int(h * 0.88)]
+        nz_shaft = shaft_rows[shaft_rows > 8]
+        shaft_width_px = float(np.median(nz_shaft)) if len(nz_shaft) > 0 else float(w * 0.35)
+        min_tip_row_px = max(6.0, shaft_width_px * 0.15)
+        tip_y = int(h * 0.15)
+        for y in range(4, int(h * 0.88)):
+            if row_widths[y] >= min_tip_row_px:
+                tip_y = y
+                break
+        tip_band_start = min(h - 1, tip_y + 3)
+        tip_band_end = min(h, tip_y + 18)
+        tip_band_widths = row_widths[tip_band_start:tip_band_end]
+        nonzero_tip = tip_band_widths[tip_band_widths > 4]
+        tip_width_px = float(np.mean(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        span_y_px = max(12.0, float(int(h * 0.70) - tip_y))
+    else:
+        shaft_rows = row_widths[int(h * 0.15) : int(h * 0.50)]
+        nz_shaft = shaft_rows[shaft_rows > 8]
+        shaft_width_px = float(np.median(nz_shaft)) if len(nz_shaft) > 0 else float(w * 0.35)
+        min_tip_row_px = max(6.0, shaft_width_px * 0.15)
+        tip_y = int(h * 0.85)
+        for y in range(h - 4, int(h * 0.12), -1):
+            if row_widths[y] >= min_tip_row_px:
+                tip_y = y
+                break
+        tip_band_start = max(0, tip_y - 18)
+        tip_band_end = max(tip_band_start + 1, tip_y - 3)
+        tip_band_widths = row_widths[tip_band_start:tip_band_end]
+        nonzero_tip = tip_band_widths[tip_band_widths > 4]
+        tip_width_px = float(np.mean(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        span_y_px = max(12.0, float(tip_y - int(h * 0.35)))
 
     fg_pixels = int(np.count_nonzero(fg))
+    xs = np.where(fg)[1]
+    centroid_x = float(np.mean(xs)) if len(xs) > 0 else float(w * 0.5)
     edge_pixels = int(np.count_nonzero(edges))
     edge_density = float(round((edge_pixels / max(1, edges.size)) * 100.0, 2))
     ra_um = float(round(np.clip(float(np.mean(sobel_mag[fg])) / 42.0 if fg_pixels > 0 else 0.8, 0.35, 6.50), 2))
 
     width_drop_px = max(0.0, shaft_width_px - tip_width_px)
-    span_y_px = max(12.0, float(tip_y - int(h * 0.35)))
     taper_rad = np.arctan((width_drop_px / 2.0) / span_y_px)
     taper_deg = float(round(np.clip(np.degrees(taper_rad), 0.1, 15.0), 2))
 
@@ -180,6 +248,8 @@ def _segment_electrode(
         "edges": edges,
         "canny_edges": canny_edges,
         "sobel_norm": sobel_norm,
+        "orientation": orientation,
+        "centroid_x": centroid_x,
         "shaft_width_px": shaft_width_px,
         "tip_width_px": tip_width_px,
         "tip_y": tip_y,
@@ -224,6 +294,24 @@ def _build_threshold_visual(mask: np.ndarray) -> str:
     return _encode_png_b64(canvas)
 
 
+def _align_fresh_mask(used_seg: Dict[str, Any], fresh_seg: Dict[str, Any]) -> np.ndarray:
+    """Align fresh mask vertically (if opposite orientation) and horizontally to used tool centroid without wrapping."""
+    mask = fresh_seg["mask"].copy()
+    if fresh_seg["orientation"] != used_seg["orientation"]:
+        mask = mask[::-1, :]
+    shift_x = int(round(used_seg["centroid_x"] - fresh_seg["centroid_x"]))
+    if abs(shift_x) > 4:
+        h, w = mask.shape
+        shifted = np.zeros_like(mask)
+        if shift_x > 0 and shift_x < w:
+            shifted[:, shift_x:] = mask[:, : w - shift_x]
+        elif shift_x < 0 and abs(shift_x) < w:
+            s = abs(shift_x)
+            shifted[:, : w - s] = mask[:, s:]
+        mask = shifted
+    return mask
+
+
 def _build_overlay_visual(
     used_rgb: np.ndarray,
     used_seg: Dict[str, Any],
@@ -234,14 +322,15 @@ def _build_overlay_visual(
     used_fg = used_seg["mask"] > 0
 
     if fresh_seg is not None:
-        fresh_fg = fresh_seg["mask"] > 0
+        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg)
+        fresh_fg = aligned_fresh_mask > 0
         lost_mask = fresh_fg & (~used_fg)
         overlay[lost_mask, 0] = np.clip(overlay[lost_mask, 0] + 175, 0, 255)
         overlay[lost_mask, 1] = overlay[lost_mask, 1] * 0.45
         overlay[lost_mask, 2] = overlay[lost_mask, 2] * 0.45
 
         if OPENCV_AVAILABLE:
-            fresh_contours, _ = cv2.findContours(fresh_seg["mask"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            fresh_contours, _ = cv2.findContours(aligned_fresh_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             cv2.drawContours(overlay, fresh_contours, -1, (56, 189, 248), 2)
     else:
         edge_mask = used_seg["edges"] > 0
@@ -320,10 +409,19 @@ def analyze_tool_images(
         initial_diameter_mm = float(round(fresh_seg["tip_width_px"] * mm_per_px, 4))
         used_diameter_mm = float(round(used_seg["tip_width_px"] * mm_per_px, 4))
         diameter_reduction_mm = float(round(max(0.0, initial_diameter_mm - used_diameter_mm), 4))
-        tip_recession_px = max(0.0, float(fresh_seg["tip_y"] - used_seg["tip_y"]))
+        if fresh_seg["orientation"] == used_seg["orientation"]:
+            if used_seg["orientation"] == "up":
+                tip_recession_px = max(0.0, float(used_seg["tip_y"] - fresh_seg["tip_y"]))
+            else:
+                tip_recession_px = max(0.0, float(fresh_seg["tip_y"] - used_seg["tip_y"]))
+        else:
+            fresh_len = float(fresh_seg["tip_y"]) if fresh_seg["orientation"] == "down" else float(ANALYSIS_SIZE - fresh_seg["tip_y"])
+            used_len = float(used_seg["tip_y"]) if used_seg["orientation"] == "down" else float(ANALYSIS_SIZE - used_seg["tip_y"])
+            tip_recession_px = max(0.0, fresh_len - used_len)
         tip_recession_mm = float(round(tip_recession_px * mm_per_px, 4))
 
-        fresh_fg = fresh_seg["mask"] > 0
+        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg)
+        fresh_fg = aligned_fresh_mask > 0
         used_fg = used_seg["mask"] > 0
         lost_pixels = int(np.count_nonzero(fresh_fg & (~used_fg)))
         fresh_pixels = max(1, int(np.count_nonzero(fresh_fg)))
@@ -334,9 +432,13 @@ def analyze_tool_images(
         initial_diameter_mm = float(round(known_diameter_mm, 4))
         used_diameter_mm = float(round(used_seg["tip_width_px"] * mm_per_px, 4))
         diameter_reduction_mm = float(round(max(0.0, initial_diameter_mm - used_diameter_mm), 4))
-        nominal_tip_y = int(ANALYSIS_SIZE * 0.88)
-        tip_recession_px = max(0.0, float(nominal_tip_y - used_seg["tip_y"]))
-        tip_recession_mm = float(round(np.clip(tip_recession_px * mm_per_px, 0.002, 0.45), 4))
+        if used_seg["orientation"] == "up":
+            nominal_tip_y = int(ANALYSIS_SIZE * 0.12)
+            tip_recession_px = max(0.0, float(used_seg["tip_y"] - nominal_tip_y))
+        else:
+            nominal_tip_y = int(ANALYSIS_SIZE * 0.88)
+            tip_recession_px = max(0.0, float(nominal_tip_y - used_seg["tip_y"]))
+        tip_recession_mm = float(round(np.clip(tip_recession_px * mm_per_px, 0.0, 0.45), 4))
         nominal_area = max(1.0, used_seg["shaft_width_px"] * (ANALYSIS_SIZE * 0.65))
         visible_material_loss_pct = float(
             round(np.clip((1.0 - used_seg["fg_pixels"] / nominal_area) * 35.0, 0.5, 65.0), 2)
@@ -351,7 +453,11 @@ def analyze_tool_images(
     wear_volume_mm3 = float(
         round(np.pi * (radius_mm ** 2) * max(tip_recession_mm, diameter_reduction_mm * 0.5) * 0.85, 5)
     )
-    wear_percentage = float(round(np.clip((tip_recession_mm / 0.250) * 100.0, 0.0, 150.0), 1))
+    # Composite equivalent wear captures both axial tip recession AND radial diameter thinning/necking
+    radial_ratio = diameter_reduction_mm / max(0.05, initial_diameter_mm * 0.40)
+    radial_equiv_mm = radial_ratio * 0.250
+    effective_wear_mm = float(round(max(tip_recession_mm, radial_equiv_mm), 4))
+    wear_percentage = float(round(np.clip((effective_wear_mm / 0.250) * 100.0, 0.0, 150.0), 1))
 
     characteristics: List[str] = []
     if tip_recession_mm >= 0.05:
@@ -378,6 +484,7 @@ def analyze_tool_images(
         "used_diameter_mm": used_diameter_mm,
         "diameter_reduction_mm": diameter_reduction_mm,
         "tip_recession_mm": tip_recession_mm,
+        "effective_wear_mm": effective_wear_mm,
         "corner_rounding_um": corner_rounding_um,
         "side_taper_deg": side_taper_deg,
         "wear_volume_mm3": wear_volume_mm3,

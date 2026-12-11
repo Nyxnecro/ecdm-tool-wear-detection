@@ -123,8 +123,9 @@ async def analyze_dual_images(
         wear_limit_mm = float(passport["wear_limit_mm"]) if passport else 0.250
         tool_history = passport["experiments"] if passport else []
 
+        effective_wear = float(vision.get("effective_wear_mm", vision["tip_recession_mm"]))
         ai_out = model_instance.classify_and_predict(
-            measured_wear_mm=vision["tip_recession_mm"],
+            measured_wear_mm=effective_wear,
             voltage_v=voltage,
             electrolyte_wt_pct=electrolyte,
             duty_cycle=duty_cycle,
@@ -135,7 +136,7 @@ async def analyze_dual_images(
         )
 
         rul_out = model_instance.predict_rul(
-            current_wear_mm=vision["tip_recession_mm"],
+            current_wear_mm=effective_wear,
             machining_duration_min=machining_time,
             voltage_v=voltage,
             duty_cycle=duty_cycle,

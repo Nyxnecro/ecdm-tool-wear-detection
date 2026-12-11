@@ -58,6 +58,7 @@ export interface DualImageVisionResult {
   used_diameter_mm: number;
   diameter_reduction_mm: number;
   tip_recession_mm: number;
+  effective_wear_mm?: number;
   corner_rounding_um: number;
   side_taper_deg: number;
   wear_volume_mm3: number;
@@ -126,6 +127,7 @@ export interface ExperimentRecord {
   used_diameter_mm: number;
   diameter_reduction_mm: number;
   tip_recession_mm: number;
+  effective_wear_mm?: number;
   corner_rounding_um: number;
   side_taper_deg: number;
   wear_volume_mm3: number;

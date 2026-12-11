@@ -15,6 +15,8 @@ interface SegmentedTool {
   edges: Uint8Array;
   cannyEdges: Uint8Array;
   sobelNorm: Uint8Array;
+  orientation: 'up' | 'down';
+  centroidX: number;
   shaftWidthPx: number;
   tipWidthPx: number;
   tipY: number;
@@ -144,13 +146,16 @@ function segmentElectrodeCanvas(
     gray[i / 4] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
   }
 
-  let borderSum = 0;
-  let borderCnt = 0;
-  for (let x = 0; x < s; x++) {
-    borderSum += gray[x] + gray[(s - 1) * s + x];
-    borderCnt += 2;
+  // Sample left/right margin columns (y: 8%..88%) to infer background polarity reliably
+  const lrSamples: number[] = [];
+  for (let y = Math.floor(s * 0.08); y < Math.floor(s * 0.88); y++) {
+    for (let x = 1; x <= 4; x++) {
+      lrSamples.push(gray[y * s + x]);
+      lrSamples.push(gray[y * s + (s - 1 - x)]);
+    }
   }
-  const brightBackground = borderSum / borderCnt > 128;
+  lrSamples.sort((a, b) => a - b);
+  const brightBackground = (lrSamples.length > 0 ? lrSamples[Math.floor(lrSamples.length / 2)] : 200) > 128;
 
   const otsuT = computeOtsuThreshold(gray);
   let mask: Uint8Array = new Uint8Array(s * s);
@@ -189,6 +194,22 @@ function segmentElectrodeCanvas(
   } else if (morphologyMode === 'open_close') {
     for (let i = 0; i < iters; i++) mask = dilateMask(mask, s);
     for (let i = 0; i < iters; i++) mask = erodeMask(mask, s);
+  }
+
+  // Polarity sanity flip: background wrapping left/right margins must remain 0
+  let totalFgPre = 0;
+  let lrEdgeFg = 0;
+  for (let y = 0; y < s; y++) {
+    if (mask[y * s + 1] > 0) lrEdgeFg++;
+    if (mask[y * s + (s - 2)] > 0) lrEdgeFg++;
+  }
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] > 0) totalFgPre++;
+  }
+  if (totalFgPre / mask.length > 0.65 || (lrEdgeFg / (2 * s) > 0.55 && totalFgPre / mask.length > 0.35)) {
+    for (let i = 0; i < mask.length; i++) {
+      mask[i] = 255 - mask[i];
+    }
   }
 
   // Sobel gradient magnitude + Canny-like hysteresis thresholding
@@ -242,43 +263,112 @@ function segmentElectrodeCanvas(
   }
 
   const rowWidths = new Int32Array(s);
+  let xSum = 0;
+  let fgCountAll = 0;
   for (let y = 0; y < s; y++) {
     let cnt = 0;
     for (let x = 0; x < s; x++) {
-      if (mask[y * s + x] > 0) cnt++;
+      if (mask[y * s + x] > 0) {
+        cnt++;
+        xSum += x;
+        fgCountAll++;
+      }
     }
     rowWidths[y] = cnt;
   }
+  const centroidX = fgCountAll > 0 ? xSum / fgCountAll : s * 0.5;
 
-  const upperWidths: number[] = [];
-  for (let y = Math.floor(s * 0.2); y < Math.floor(s * 0.55); y++) {
-    if (rowWidths[y] > 8) upperWidths.push(rowWidths[y]);
-  }
-  upperWidths.sort((a, b) => a - b);
-  const shaftWidthPx =
-    upperWidths.length > 0 ? upperWidths[Math.floor(upperWidths.length / 2)] : s * 0.35;
-
-  const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
-  let tipY = Math.floor(s * 0.85);
-  for (let y = s - 4; y >= Math.floor(s * 0.15); y--) {
-    if (rowWidths[y] >= minTipWidth) {
-      tipY = y;
-      break;
-    }
-  }
-
-  let tipSum = 0;
-  let tipCnt = 0;
-  for (let y = Math.max(0, tipY - 18); y < Math.max(1, tipY - 3); y++) {
+  let topSumW = 0;
+  let topCnt = 0;
+  for (let y = Math.floor(s * 0.05); y < Math.floor(s * 0.25); y++) {
     if (rowWidths[y] > 4) {
-      tipSum += rowWidths[y];
-      tipCnt++;
+      topSumW += rowWidths[y];
+      topCnt++;
     }
   }
-  const tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+  let botSumW = 0;
+  let botCnt = 0;
+  for (let y = Math.floor(s * 0.75); y < Math.floor(s * 0.95); y++) {
+    if (rowWidths[y] > 4) {
+      botSumW += rowWidths[y];
+      botCnt++;
+    }
+  }
+  const topW = topCnt >= 3 ? topSumW / topCnt : 0;
+  const botW = botCnt >= 3 ? botSumW / botCnt : 0;
+  let orientation: 'up' | 'down' = 'down';
+  if (botW > topW * 1.15) {
+    orientation = 'up';
+  } else if (topW > botW * 1.15) {
+    orientation = 'down';
+  } else {
+    let topTouch = 0;
+    let botTouch = 0;
+    for (let y = 0; y < 5; y++) {
+      topTouch += rowWidths[y];
+      botTouch += rowWidths[s - 1 - y];
+    }
+    orientation = botTouch > topTouch ? 'up' : 'down';
+  }
+
+  let shaftWidthPx: number;
+  let tipY: number;
+  let tipWidthPx: number;
+  let spanY: number;
+
+  if (orientation === 'up') {
+    const botWidths: number[] = [];
+    for (let y = Math.floor(s * 0.55); y < Math.floor(s * 0.88); y++) {
+      if (rowWidths[y] > 8) botWidths.push(rowWidths[y]);
+    }
+    botWidths.sort((a, b) => a - b);
+    shaftWidthPx = botWidths.length > 0 ? botWidths[Math.floor(botWidths.length / 2)] : s * 0.35;
+    const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
+    tipY = Math.floor(s * 0.15);
+    for (let y = 4; y < Math.floor(s * 0.88); y++) {
+      if (rowWidths[y] >= minTipWidth) {
+        tipY = y;
+        break;
+      }
+    }
+    let tipSum = 0;
+    let tipCnt = 0;
+    for (let y = Math.min(s - 1, tipY + 3); y < Math.min(s, tipY + 18); y++) {
+      if (rowWidths[y] > 4) {
+        tipSum += rowWidths[y];
+        tipCnt++;
+      }
+    }
+    tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+    spanY = Math.max(12, Math.floor(s * 0.7) - tipY);
+  } else {
+    const upperWidths: number[] = [];
+    for (let y = Math.floor(s * 0.15); y < Math.floor(s * 0.5); y++) {
+      if (rowWidths[y] > 8) upperWidths.push(rowWidths[y]);
+    }
+    upperWidths.sort((a, b) => a - b);
+    shaftWidthPx = upperWidths.length > 0 ? upperWidths[Math.floor(upperWidths.length / 2)] : s * 0.35;
+    const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
+    tipY = Math.floor(s * 0.85);
+    for (let y = s - 4; y >= Math.floor(s * 0.12); y--) {
+      if (rowWidths[y] >= minTipWidth) {
+        tipY = y;
+        break;
+      }
+    }
+    let tipSum = 0;
+    let tipCnt = 0;
+    for (let y = Math.max(0, tipY - 18); y < Math.max(1, tipY - 3); y++) {
+      if (rowWidths[y] > 4) {
+        tipSum += rowWidths[y];
+        tipCnt++;
+      }
+    }
+    tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+    spanY = Math.max(12, tipY - Math.floor(s * 0.35));
+  }
 
   const widthDrop = Math.max(0, shaftWidthPx - tipWidthPx);
-  const spanY = Math.max(12, tipY - Math.floor(s * 0.35));
   const taperDeg = Number(
     Math.min(15, Math.max(0.1, (Math.atan(widthDrop / 2 / spanY) * 180) / Math.PI)).toFixed(2)
   );
@@ -295,6 +385,8 @@ function segmentElectrodeCanvas(
     edges,
     cannyEdges,
     sobelNorm,
+    orientation,
+    centroidX,
     shaftWidthPx,
     tipWidthPx,
     tipY,
@@ -382,6 +474,23 @@ function buildThresholdDataUrl(mask: Uint8Array): string {
   return c.toDataURL('image/png');
 }
 
+function alignFreshMaskCanvas(used: SegmentedTool, fresh: SegmentedTool): Uint8Array {
+  const s = ANALYSIS_SIZE;
+  const out = new Uint8Array(s * s);
+  const flipY = fresh.orientation !== used.orientation;
+  const shiftX = Math.round(used.centroidX - fresh.centroidX);
+  for (let y = 0; y < s; y++) {
+    const sy = flipY ? s - 1 - y : y;
+    for (let x = 0; x < s; x++) {
+      const sx = x - (Math.abs(shiftX) > 4 ? shiftX : 0);
+      if (sx >= 0 && sx < s) {
+        out[y * s + x] = fresh.mask[sy * s + sx];
+      }
+    }
+  }
+  return out;
+}
+
 function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | null): string {
   const s = ANALYSIS_SIZE;
   const c = document.createElement('canvas');
@@ -391,6 +500,7 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
   if (!ctx) return '';
   const out = ctx.createImageData(s, s);
   const src = used.rgb.data;
+  const alignedFresh = fresh ? alignFreshMaskCanvas(used, fresh) : null;
 
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
@@ -401,8 +511,8 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
       let b = src[p + 2] * 0.55;
 
       const isUsedFg = used.mask[i] > 0;
-      const isFreshFg = fresh ? fresh.mask[i] > 0 : false;
-      const isLost = fresh ? isFreshFg && !isUsedFg : false;
+      const isFreshFg = alignedFresh ? alignedFresh[i] > 0 : false;
+      const isLost = alignedFresh ? isFreshFg && !isUsedFg : false;
 
       if (isLost) {
         r = Math.min(255, r + 175);
@@ -418,9 +528,9 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
       const isUsedBoundary =
         isUsedFg && (used.mask[up] === 0 || used.mask[dn] === 0 || used.mask[lf] === 0 || used.mask[rt] === 0);
       const isFreshBoundary =
-        fresh &&
+        alignedFresh &&
         isFreshFg &&
-        (fresh.mask[up] === 0 || fresh.mask[dn] === 0 || fresh.mask[lf] === 0 || fresh.mask[rt] === 0);
+        (alignedFresh[up] === 0 || alignedFresh[dn] === 0 || alignedFresh[lf] === 0 || alignedFresh[rt] === 0);
 
       if (isFreshBoundary) {
         r = 56;
@@ -528,14 +638,25 @@ export async function analyzeDualImagesClient(options: {
     initialDiameterMm = Number((freshSeg.tipWidthPx * mmPerPx).toFixed(4));
     usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
     diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
-    const tipRecessionPx = Math.max(0, freshSeg.tipY - usedSeg.tipY);
+    let tipRecessionPx = 0;
+    if (freshSeg.orientation === usedSeg.orientation) {
+      tipRecessionPx =
+        usedSeg.orientation === 'up'
+          ? Math.max(0, usedSeg.tipY - freshSeg.tipY)
+          : Math.max(0, freshSeg.tipY - usedSeg.tipY);
+    } else {
+      const freshLen = freshSeg.orientation === 'down' ? freshSeg.tipY : ANALYSIS_SIZE - freshSeg.tipY;
+      const usedLen = usedSeg.orientation === 'down' ? usedSeg.tipY : ANALYSIS_SIZE - usedSeg.tipY;
+      tipRecessionPx = Math.max(0, freshLen - usedLen);
+    }
     tipRecessionMm = Number((tipRecessionPx * mmPerPx).toFixed(4));
 
+    const alignedFresh = alignFreshMaskCanvas(usedSeg, freshSeg);
     let lostPixels = 0;
     let freshPixels = 0;
     let xorPixels = 0;
-    for (let i = 0; i < freshSeg.mask.length; i++) {
-      const f = freshSeg.mask[i] > 0;
+    for (let i = 0; i < alignedFresh.length; i++) {
+      const f = alignedFresh[i] > 0;
       const u = usedSeg.mask[i] > 0;
       if (f) freshPixels++;
       if (f && !u) lostPixels++;
@@ -548,9 +669,13 @@ export async function analyzeDualImagesClient(options: {
     initialDiameterMm = Number(options.knownDiameterMm.toFixed(4));
     usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
     diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
-    const nominalTipY = Math.floor(ANALYSIS_SIZE * 0.88);
-    const tipRecessionPx = Math.max(0, nominalTipY - usedSeg.tipY);
-    tipRecessionMm = Number(Math.min(0.45, Math.max(0.002, tipRecessionPx * mmPerPx)).toFixed(4));
+    const nominalTipY =
+      usedSeg.orientation === 'up' ? Math.floor(ANALYSIS_SIZE * 0.12) : Math.floor(ANALYSIS_SIZE * 0.88);
+    const tipRecessionPx =
+      usedSeg.orientation === 'up'
+        ? Math.max(0, usedSeg.tipY - nominalTipY)
+        : Math.max(0, nominalTipY - usedSeg.tipY);
+    tipRecessionMm = Number(Math.min(0.45, Math.max(0, tipRecessionPx * mmPerPx)).toFixed(4));
     const nominalArea = Math.max(1, usedSeg.shaftWidthPx * (ANALYSIS_SIZE * 0.65));
     visibleMaterialLossPct = Number(
       Math.min(65, Math.max(0.5, (1 - usedSeg.fgPixels / nominalArea) * 35)).toFixed(2)
@@ -565,7 +690,10 @@ export async function analyzeDualImagesClient(options: {
   const wearVolumeMm3 = Number(
     (Math.PI * radiusMm * radiusMm * Math.max(tipRecessionMm, diameterReductionMm * 0.5) * 0.85).toFixed(5)
   );
-  const wearPercentage = Number(Math.min(150, Math.max(0, (tipRecessionMm / 0.25) * 100)).toFixed(1));
+  const radialRatio = diameterReductionMm / Math.max(0.05, initialDiameterMm * 0.4);
+  const radialEquivMm = radialRatio * 0.25;
+  const effectiveWearMm = Number(Math.max(tipRecessionMm, radialEquivMm).toFixed(4));
+  const wearPercentage = Number(Math.min(150, Math.max(0, (effectiveWearMm / 0.25) * 100)).toFixed(1));
 
   const characteristics: string[] = [];
   if (tipRecessionMm >= 0.05) characteristics.push(`Tip recession (${tipRecessionMm.toFixed(3)} mm)`);
@@ -586,6 +714,7 @@ export async function analyzeDualImagesClient(options: {
     used_diameter_mm: usedDiameterMm,
     diameter_reduction_mm: diameterReductionMm,
     tip_recession_mm: tipRecessionMm,
+    effective_wear_mm: effectiveWearMm,
     corner_rounding_um: cornerRoundingUm,
     side_taper_deg: usedSeg.taperDeg,
     wear_volume_mm3: wearVolumeMm3,
