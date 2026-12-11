@@ -25,6 +25,10 @@ interface DashboardTabProps {
 
 const CATEGORIES: WearCategory[] = ['Fresh', 'Normal Wear', 'Moderate Wear', 'Critical Wear'];
 
+function getEffectiveWear(e: ExperimentRecord): number {
+  return Math.max(e.tip_recession_mm, e.effective_wear_mm ?? (e.wear_percentage / 100) * 0.25);
+}
+
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   summary,
   experiments,
@@ -39,7 +43,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   }, [experiments]);
 
   const maxWearChart = useMemo(() => {
-    const maxVal = progressionSeries.reduce((m, e) => Math.max(m, e.tip_recession_mm), 0.25);
+    const maxVal = progressionSeries.reduce((m, e) => Math.max(m, getEffectiveWear(e)), 0.25);
     return Math.max(0.3, Number((maxVal * 1.15).toFixed(2)));
   }, [progressionSeries]);
 
@@ -168,23 +172,25 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   <text x="48" y="194" fill="#9ca3af" fontSize="8.5" fontFamily="monospace">0 min</text>
                   <text x="492" y="194" fill="#9ca3af" fontSize="8.5" fontFamily="monospace">{maxTimeChart} min</text>
 
-                  {progressionSeries.length >= 2 && (
+                  {progressionSeries.length >= 1 && (
                     <polyline
                       fill="none"
                       stroke="#52a8ff"
                       strokeWidth="2"
-                      points={progressionSeries
-                        .map((pt) => {
+                      points={[
+                        '48,175',
+                        ...progressionSeries.map((pt) => {
                           const x = 48 + (pt.machining_duration_min / maxTimeChart) * 482;
-                          const y = 175 - (pt.tip_recession_mm / maxWearChart) * 145;
+                          const y = 175 - (getEffectiveWear(pt) / maxWearChart) * 145;
                           return `${x},${y}`;
-                        })
-                        .join(' ')}
+                        }),
+                      ].join(' ')}
                     />
                   )}
                   {progressionSeries.map((pt) => {
+                    const wearMm = getEffectiveWear(pt);
                     const x = 48 + (pt.machining_duration_min / maxTimeChart) * 482;
-                    const y = 175 - (pt.tip_recession_mm / maxWearChart) * 145;
+                    const y = 175 - (wearMm / maxWearChart) * 145;
                     return (
                       <circle
                         key={pt.experiment_id}
@@ -195,7 +201,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         stroke="#000"
                         strokeWidth="1.5"
                       >
-                        <title>{`${pt.experiment_id}: ${pt.tip_recession_mm.toFixed(3)} mm @ ${pt.machining_duration_min} min`}</title>
+                        <title>{`${pt.experiment_id}: ${wearMm.toFixed(3)} mm (${pt.wear_percentage.toFixed(0)}%) @ ${pt.machining_duration_min} min`}</title>
                       </circle>
                     );
                   })}

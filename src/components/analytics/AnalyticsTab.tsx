@@ -209,7 +209,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         <div className="p-6">
           {experiments.length === 0 ? (
             <div className="py-16 text-center font-mono text-xs text-neutral-500">
-              No experiment records available. Save experiments or enable Demo Samples in the header to view charts.
+              No experiment records available. Save analyzed experiments in the Analyze tab to populate charts.
             </div>
           ) : (
             <>
@@ -218,7 +218,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                 <div>
                   <div className="flex justify-between items-center mb-3 font-mono text-xs">
                     <span className="text-white font-semibold">
-                      Tool Wear (mm) vs. Machining Time (min) &amp; Progression Trend
+                      Effective Tool Wear (mm) vs. Machining Time (min) &amp; Progression Trend
                     </span>
                     <span className="text-red-400 text-[11px]">Dashed Red = 0.250 mm Limit</span>
                   </div>
@@ -226,20 +226,26 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                     <line x1="56" y1="215" x2="600" y2="215" stroke="rgba(255,255,255,0.25)" />
                     <line x1="56" y1="20" x2="56" y2="215" stroke="rgba(255,255,255,0.25)" />
                     {(() => {
+                      const getW = (e: ExperimentRecord) =>
+                        Math.max(e.tip_recession_mm, e.effective_wear_mm ?? (e.wear_percentage / 100) * 0.25);
                       const maxT = Math.max(60, ...sortedByTime.map((e) => e.machining_duration_min));
-                      const maxW = Math.max(0.32, ...sortedByTime.map((e) => e.tip_recession_mm * 1.15));
+                      const maxW = Math.max(0.32, ...sortedByTime.map((e) => getW(e) * 1.15));
                       const yLim = 215 - (0.25 / maxW) * 185;
-                      const poly = sortedByTime
-                        .map((e) => `${56 + (e.machining_duration_min / maxT) * 544},${215 - (e.tip_recession_mm / maxW) * 185}`)
-                        .join(' ');
+                      const poly = [
+                        '56,215',
+                        ...sortedByTime.map(
+                          (e) => `${56 + (e.machining_duration_min / maxT) * 544},${215 - (getW(e) / maxW) * 185}`
+                        ),
+                      ].join(' ');
                       return (
                         <>
                           <line x1="56" y1={yLim} x2="600" y2={yLim} stroke="#ef4444" strokeDasharray="5,4" />
                           <text x="604" y={yLim + 3} fill="#ef4444" fontSize="9" fontFamily="monospace">0.25</text>
                           <polyline fill="none" stroke="#52a8ff" strokeWidth="2.2" points={poly} />
                           {sortedByTime.map((e) => {
+                            const wMm = getW(e);
                             const x = 56 + (e.machining_duration_min / maxT) * 544;
-                            const y = 215 - (e.tip_recession_mm / maxW) * 185;
+                            const y = 215 - (wMm / maxW) * 185;
                             return (
                               <circle
                                 key={e.experiment_id}
@@ -251,7 +257,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                                 strokeWidth="1.5"
                                 onMouseEnter={() =>
                                   setHoveredTip(
-                                    `${e.experiment_id} (${e.tool_id}): ${e.tip_recession_mm.toFixed(3)} mm @ ${e.machining_duration_min} min`
+                                    `${e.experiment_id} (${e.tool_id}): ${wMm.toFixed(3)} mm (${e.wear_percentage.toFixed(0)}%) @ ${e.machining_duration_min} min`
                                   )
                                 }
                               />
@@ -331,14 +337,17 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                     <line x1="56" y1="215" x2="600" y2="215" stroke="rgba(255,255,255,0.25)" />
                     <line x1="56" y1="20" x2="56" y2="215" stroke="rgba(255,255,255,0.25)" />
                     {(() => {
+                      const getW = (e: ExperimentRecord) =>
+                        Math.max(e.tip_recession_mm, e.effective_wear_mm ?? (e.wear_percentage / 100) * 0.25);
                       const minV = 30;
                       const maxV = Math.max(85, ...sortedByVoltage.map((e) => e.voltage_v + 5));
-                      const maxW = Math.max(0.32, ...sortedByVoltage.map((e) => e.tip_recession_mm * 1.15));
+                      const maxW = Math.max(0.32, ...sortedByVoltage.map((e) => getW(e) * 1.15));
                       return (
                         <>
                           {sortedByVoltage.map((e) => {
+                            const wMm = getW(e);
                             const x = 56 + ((e.voltage_v - minV) / Math.max(1, maxV - minV)) * 544;
-                            const y = 215 - (e.tip_recession_mm / maxW) * 185;
+                            const y = 215 - (wMm / maxW) * 185;
                             return (
                               <circle
                                 key={e.experiment_id}
@@ -349,7 +358,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                                 stroke="#fff"
                                 strokeWidth="1.5"
                                 onMouseEnter={() =>
-                                  setHoveredTip(`${e.experiment_id}: ${e.tip_recession_mm.toFixed(3)} mm @ ${e.voltage_v} V`)
+                                  setHoveredTip(`${e.experiment_id}: ${wMm.toFixed(3)} mm @ ${e.voltage_v} V`)
                                 }
                               />
                             );
@@ -370,17 +379,18 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               {activeChart === 'exp-comparison' && (
                 <div className="space-y-3 font-mono text-xs">
                   <div className="text-white font-semibold mb-2">
-                    Experiment-to-Experiment Linear Wear Comparison (mm)
+                    Experiment-to-Experiment Effective Wear Comparison (mm)
                   </div>
                   {experiments.slice(0, 10).map((e) => {
-                    const pct = Math.min(100, (e.tip_recession_mm / 0.35) * 100);
+                    const wMm = Math.max(e.tip_recession_mm, e.effective_wear_mm ?? (e.wear_percentage / 100) * 0.25);
+                    const pct = Math.min(100, (wMm / 0.35) * 100);
                     return (
                       <div key={e.experiment_id}>
                         <div className="flex justify-between mb-1 text-[11px]">
                           <span className="text-neutral-200">
                             {e.experiment_id} ({e.tool_id}) • {e.voltage_v}V / {e.machining_duration_min}m
                           </span>
-                          <span className="text-white font-semibold">{e.tip_recession_mm.toFixed(3)} mm</span>
+                          <span className="text-white font-semibold">{wMm.toFixed(3)} mm ({e.wear_percentage.toFixed(0)}%)</span>
                         </div>
                         <div className="w-full h-3 bg-white/[0.06]">
                           <div

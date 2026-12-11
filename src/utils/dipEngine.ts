@@ -212,6 +212,17 @@ function segmentElectrodeCanvas(
     }
   }
 
+  // Strip thin 1-3px full-width frame border artifacts at extreme top/bottom
+  for (const br of [0, 1, 2, s - 3, s - 2, s - 1]) {
+    if (br >= 0 && br < s) {
+      let rowCnt = 0;
+      for (let x = 0; x < s; x++) if (mask[br * s + x] > 0) rowCnt++;
+      if (rowCnt > s * 0.8) {
+        for (let x = 0; x < s; x++) mask[br * s + x] = 0;
+      }
+    }
+  }
+
   // Sobel gradient magnitude + Canny-like hysteresis thresholding
   const rawMag = new Float32Array(s * s);
   let maxMag = 1;
@@ -478,11 +489,15 @@ function alignFreshMaskCanvas(used: SegmentedTool, fresh: SegmentedTool): Uint8A
   const s = ANALYSIS_SIZE;
   const out = new Uint8Array(s * s);
   const flipY = fresh.orientation !== used.orientation;
-  const shiftX = Math.round(used.centroidX - fresh.centroidX);
+  const fShaft = Math.max(12, fresh.shaftWidthPx);
+  const uShaft = Math.max(12, used.shaftWidthPx);
+  const ratio = uShaft / fShaft;
+  const scaleX = Math.abs(ratio - 1) > 0.12 && ratio >= 0.4 && ratio <= 4 ? ratio : 1;
+
   for (let y = 0; y < s; y++) {
     const sy = flipY ? s - 1 - y : y;
     for (let x = 0; x < s; x++) {
-      const sx = x - (Math.abs(shiftX) > 4 ? shiftX : 0);
+      const sx = Math.round(fresh.centroidX + (x - used.centroidX) / scaleX);
       if (sx >= 0 && sx < s) {
         out[y * s + x] = fresh.mask[sy * s + sx];
       }
@@ -601,6 +616,7 @@ export async function analyzeDualImagesClient(options: {
   }
 
   let mmPerPx: number;
+  let freshMmPerPx: number;
   let calibrationMode: 'calibrated' | 'estimated';
   let calibrationNote: string;
 
@@ -613,16 +629,27 @@ export async function analyzeDualImagesClient(options: {
     const scaleFactor = ANALYSIS_SIZE / Math.max(1, usedSurface.origW);
     const effectivePx = options.referencePxLength * scaleFactor;
     mmPerPx = options.referenceMmLength / Math.max(1, effectivePx);
+    freshMmPerPx = mmPerPx;
     calibrationMode = 'calibrated';
     calibrationNote = `Calibrated from user reference (${options.referenceMmLength.toFixed(
       3
     )} mm over ${options.referencePxLength.toFixed(1)} px).`;
   } else if (freshSeg && options.knownDiameterMm > 0 && freshSeg.shaftWidthPx > 10) {
-    mmPerPx = options.knownDiameterMm / freshSeg.shaftWidthPx;
+    freshMmPerPx = options.knownDiameterMm / freshSeg.shaftWidthPx;
+    const shaftDiff =
+      Math.abs(freshSeg.shaftWidthPx - usedSeg.shaftWidthPx) /
+      Math.max(freshSeg.shaftWidthPx, usedSeg.shaftWidthPx);
+    if (shaftDiff > 0.18 && usedSeg.shaftWidthPx > 15) {
+      mmPerPx = options.knownDiameterMm / usedSeg.shaftWidthPx;
+      calibrationNote = `Cross-scale calibrated from fresh ref & intact shaft (${options.knownDiameterMm.toFixed(3)} mm).`;
+    } else {
+      mmPerPx = freshMmPerPx;
+      calibrationNote = `Calibrated using fresh reference shaft width (${options.knownDiameterMm.toFixed(3)} mm).`;
+    }
     calibrationMode = 'calibrated';
-    calibrationNote = `Calibrated using fresh reference shaft width (${options.knownDiameterMm.toFixed(3)} mm).`;
   } else {
     mmPerPx = options.knownDiameterMm / Math.max(20, usedSeg.shaftWidthPx);
+    freshMmPerPx = mmPerPx;
     calibrationMode = 'estimated';
     calibrationNote = 'Uncalibrated image: scale estimated from assumed electrode diameter.';
   }
@@ -635,7 +662,7 @@ export async function analyzeDualImagesClient(options: {
   let profileChangePct: number;
 
   if (freshSeg) {
-    initialDiameterMm = Number((freshSeg.tipWidthPx * mmPerPx).toFixed(4));
+    initialDiameterMm = Number((freshSeg.tipWidthPx * freshMmPerPx).toFixed(4));
     usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
     diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
     let tipRecessionPx = 0;
@@ -669,16 +696,11 @@ export async function analyzeDualImagesClient(options: {
     initialDiameterMm = Number(options.knownDiameterMm.toFixed(4));
     usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
     diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
-    const nominalTipY =
-      usedSeg.orientation === 'up' ? Math.floor(ANALYSIS_SIZE * 0.12) : Math.floor(ANALYSIS_SIZE * 0.88);
-    const tipRecessionPx =
-      usedSeg.orientation === 'up'
-        ? Math.max(0, usedSeg.tipY - nominalTipY)
-        : Math.max(0, nominalTipY - usedSeg.tipY);
-    tipRecessionMm = Number(Math.min(0.45, Math.max(0, tipRecessionPx * mmPerPx)).toFixed(4));
-    const nominalArea = Math.max(1, usedSeg.shaftWidthPx * (ANALYSIS_SIZE * 0.65));
+    tipRecessionMm = Number(
+      Math.min(0.45, Math.max(0, (usedSeg.shaftWidthPx - usedSeg.tipWidthPx) * mmPerPx * 0.65)).toFixed(4)
+    );
     visibleMaterialLossPct = Number(
-      Math.min(65, Math.max(0.5, (1 - usedSeg.fgPixels / nominalArea) * 35)).toFixed(2)
+      Math.min(75, Math.max(0, (diameterReductionMm / Math.max(0.05, initialDiameterMm)) * 75)).toFixed(2)
     );
     profileChangePct = visibleMaterialLossPct;
   }

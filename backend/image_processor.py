@@ -115,6 +115,7 @@ def _segment_electrode(
             mask = cv2.dilate(binary, kernel, iterations=iters)
         elif morphology_mode == "open_close":
             mask = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=max(1, iters))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 7), np.uint8), iterations=1)
             mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
         else:
             mask = binary
@@ -124,6 +125,11 @@ def _segment_electrode(
         total_fg_ratio = float(np.count_nonzero(mask)) / max(1, mask.size)
         if total_fg_ratio > 0.65 or (lr_edge_fg > 0.55 and total_fg_ratio > 0.35):
             mask = 255 - mask
+
+        # Drop thin 1-3px full-width frame border artifact lines at extreme top/bottom
+        for br in [0, 1, 2, h - 3, h - 2, h - 1]:
+            if 0 <= br < h and int(np.count_nonzero(mask[br, :])) > int(w * 0.80):
+                mask[br, :] = 0
 
         # Connected-component filter: drop tiny speckles and thin full-width SEM text/scale bars
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -295,13 +301,35 @@ def _build_threshold_visual(mask: np.ndarray) -> str:
 
 
 def _align_fresh_mask(used_seg: Dict[str, Any], fresh_seg: Dict[str, Any]) -> np.ndarray:
-    """Align fresh mask vertically (if opposite orientation) and horizontally to used tool centroid without wrapping."""
+    """Align fresh mask vertically, normalize shaft scale if camera crops differ, and center horizontally."""
     mask = fresh_seg["mask"].copy()
+    h, w = mask.shape
     if fresh_seg["orientation"] != used_seg["orientation"]:
         mask = mask[::-1, :]
+
+    # If fresh & used images were captured/cropped at different shaft pixel widths (>12%), match shaft scale
+    f_shaft = max(12.0, float(fresh_seg["shaft_width_px"]))
+    u_shaft = max(12.0, float(used_seg["shaft_width_px"]))
+    scale_ratio = u_shaft / f_shaft
+    if abs(scale_ratio - 1.0) > 0.12 and 0.4 <= scale_ratio <= 4.0:
+        new_w = max(16, int(round(w * scale_ratio)))
+        if OPENCV_AVAILABLE:
+            scaled = cv2.resize(mask, (new_w, h), interpolation=cv2.INTER_NEAREST)
+        else:
+            scaled = np.array(Image.fromarray(mask).resize((new_w, h), Image.Resampling.NEAREST))
+        # Recenter horizontally from scaled fresh centroid to used centroid
+        nz_x = np.where(scaled > 0)[1]
+        scaled_cx = float(np.mean(nz_x)) if len(nz_x) > 0 else new_w * 0.5
+        shift_x = int(round(used_seg["centroid_x"] - scaled_cx))
+        out = np.zeros((h, w), dtype=np.uint8)
+        for dx in range(w):
+            sx = dx - shift_x
+            if 0 <= sx < new_w:
+                out[:, dx] = scaled[:, sx]
+        return out
+
     shift_x = int(round(used_seg["centroid_x"] - fresh_seg["centroid_x"]))
     if abs(shift_x) > 4:
-        h, w = mask.shape
         shifted = np.zeros_like(mask)
         if shift_x > 0 and shift_x < w:
             shifted[:, shift_x:] = mask[:, : w - shift_x]
@@ -394,19 +422,32 @@ def analyze_tool_images(
         scale_factor = ANALYSIS_SIZE / max(1.0, float(used_w))
         effective_px = reference_px_length * scale_factor
         mm_per_px = float(reference_mm_length) / max(1.0, effective_px)
+        fresh_mm_per_px = mm_per_px
         calibration_mode = "calibrated"
         calibration_note = f"Calibrated from user reference ({reference_mm_length:.3f} mm over {reference_px_length:.1f} px)."
     elif fresh_seg is not None and known_diameter_mm > 0 and fresh_seg["shaft_width_px"] > 10:
-        mm_per_px = float(known_diameter_mm) / fresh_seg["shaft_width_px"]
+        fresh_mm_per_px = float(known_diameter_mm) / fresh_seg["shaft_width_px"]
+        shaft_diff = abs(fresh_seg["shaft_width_px"] - used_seg["shaft_width_px"]) / max(
+            fresh_seg["shaft_width_px"], used_seg["shaft_width_px"]
+        )
+        # If Fresh & Used come from different magnifications/crops, normalize Used scale using its intact shaft
+        if shaft_diff > 0.18 and used_seg["shaft_width_px"] > 15:
+            mm_per_px = float(known_diameter_mm) / used_seg["shaft_width_px"]
+            calibration_note = (
+                f"Cross-scale calibrated from fresh ref & intact shaft ({known_diameter_mm:.3f} mm)."
+            )
+        else:
+            mm_per_px = fresh_mm_per_px
+            calibration_note = f"Calibrated using fresh reference shaft width ({known_diameter_mm:.3f} mm)."
         calibration_mode = "calibrated"
-        calibration_note = f"Calibrated using fresh reference shaft width ({known_diameter_mm:.3f} mm)."
     else:
         mm_per_px = float(known_diameter_mm) / max(20.0, used_seg["shaft_width_px"])
+        fresh_mm_per_px = mm_per_px
         calibration_mode = "estimated"
         calibration_note = "Uncalibrated image: scale estimated from assumed electrode diameter."
 
     if fresh_seg is not None:
-        initial_diameter_mm = float(round(fresh_seg["tip_width_px"] * mm_per_px, 4))
+        initial_diameter_mm = float(round(fresh_seg["tip_width_px"] * fresh_mm_per_px, 4))
         used_diameter_mm = float(round(used_seg["tip_width_px"] * mm_per_px, 4))
         diameter_reduction_mm = float(round(max(0.0, initial_diameter_mm - used_diameter_mm), 4))
         if fresh_seg["orientation"] == used_seg["orientation"]:
@@ -432,16 +473,13 @@ def analyze_tool_images(
         initial_diameter_mm = float(round(known_diameter_mm, 4))
         used_diameter_mm = float(round(used_seg["tip_width_px"] * mm_per_px, 4))
         diameter_reduction_mm = float(round(max(0.0, initial_diameter_mm - used_diameter_mm), 4))
-        if used_seg["orientation"] == "up":
-            nominal_tip_y = int(ANALYSIS_SIZE * 0.12)
-            tip_recession_px = max(0.0, float(used_seg["tip_y"] - nominal_tip_y))
-        else:
-            nominal_tip_y = int(ANALYSIS_SIZE * 0.88)
-            tip_recession_px = max(0.0, float(nominal_tip_y - used_seg["tip_y"]))
-        tip_recession_mm = float(round(np.clip(tip_recession_px * mm_per_px, 0.0, 0.45), 4))
+        # Estimate axial recession from tip taper loss rather than top/bottom padding
+        tip_recession_mm = float(
+            round(np.clip(max(0.0, (used_seg["shaft_width_px"] - used_seg["tip_width_px"]) * mm_per_px * 0.65), 0.0, 0.45), 4)
+        )
         nominal_area = max(1.0, used_seg["shaft_width_px"] * (ANALYSIS_SIZE * 0.65))
         visible_material_loss_pct = float(
-            round(np.clip((1.0 - used_seg["fg_pixels"] / nominal_area) * 35.0, 0.5, 65.0), 2)
+            round(np.clip((diameter_reduction_mm / max(0.05, initial_diameter_mm)) * 75.0, 0.0, 75.0), 2)
         )
         profile_change_pct = visible_material_loss_pct
 
