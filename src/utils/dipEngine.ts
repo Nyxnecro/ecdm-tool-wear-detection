@@ -1,4 +1,10 @@
-import { CropBox, DualImageVisionResult } from '@/types/analysis';
+import {
+  CropBox,
+  DualImageVisionResult,
+  EdgeMethod,
+  MorphologyOp,
+  ThresholdMode,
+} from '@/types/analysis';
 
 const ANALYSIS_SIZE = 320;
 
@@ -7,6 +13,8 @@ interface SegmentedTool {
   gray: Float32Array;
   mask: Uint8Array;
   edges: Uint8Array;
+  cannyEdges: Uint8Array;
+  sobelNorm: Uint8Array;
   shaftWidthPx: number;
   tipWidthPx: number;
   tipY: number;
@@ -50,9 +58,83 @@ function drawCroppedToCanvas(
   return { canvas, ctx, origW, origH };
 }
 
+function computeOtsuThreshold(gray: Float32Array): number {
+  const hist = new Int32Array(256);
+  for (let i = 0; i < gray.length; i++) {
+    hist[Math.max(0, Math.min(255, Math.round(gray[i])))]++;
+  }
+  const total = gray.length;
+  let sumTotal = 0;
+  for (let i = 0; i < 256; i++) sumTotal += i * hist[i];
+  let sumB = 0;
+  let wB = 0;
+  let maxVar = -1;
+  let thresh = 120;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sumTotal - sumB) / wF;
+    const v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > maxVar) {
+      maxVar = v;
+      thresh = t;
+    }
+  }
+  return thresh;
+}
+
+function erodeMask(src: Uint8Array, size: number): Uint8Array {
+  const out = new Uint8Array(size * size);
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      let minVal = 255;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (src[(y + dy) * size + (x + dx)] === 0) {
+            minVal = 0;
+            break;
+          }
+        }
+        if (minVal === 0) break;
+      }
+      out[y * size + x] = minVal;
+    }
+  }
+  return out;
+}
+
+function dilateMask(src: Uint8Array, size: number): Uint8Array {
+  const out = new Uint8Array(size * size);
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      let maxVal = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (src[(y + dy) * size + (x + dx)] > 0) {
+            maxVal = 255;
+            break;
+          }
+        }
+        if (maxVal > 0) break;
+      }
+      out[y * size + x] = maxVal;
+    }
+  }
+  return out;
+}
+
 function segmentElectrodeCanvas(
   ctx: CanvasRenderingContext2D,
-  cannyThreshold: number
+  cannyLow: number,
+  edgeMethod: EdgeMethod,
+  thresholdMode: ThresholdMode,
+  manualThreshold: number,
+  morphologyMode: MorphologyOp,
+  morphIterations: number
 ): SegmentedTool {
   const s = ANALYSIS_SIZE;
   const imgData = ctx.getImageData(0, 0, s, s);
@@ -62,7 +144,6 @@ function segmentElectrodeCanvas(
     gray[i / 4] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
   }
 
-  // Border polarity detection (brightfield vs darkfield optical scan)
   let borderSum = 0;
   let borderCnt = 0;
   for (let x = 0; x < s; x++) {
@@ -71,13 +152,48 @@ function segmentElectrodeCanvas(
   }
   const brightBackground = borderSum / borderCnt > 128;
 
-  const mask = new Uint8Array(s * s);
-  for (let i = 0; i < gray.length; i++) {
-    mask[i] = brightBackground ? (gray[i] < 130 ? 255 : 0) : gray[i] > 75 ? 255 : 0;
+  const otsuT = computeOtsuThreshold(gray);
+  let mask: Uint8Array = new Uint8Array(s * s);
+
+  if (thresholdMode === 'adaptive') {
+    const r = 7;
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        let sum = 0;
+        let cnt = 0;
+        for (let dy = -r; dy <= r; dy += 2) {
+          const yy = Math.max(0, Math.min(s - 1, y + dy));
+          for (let dx = -r; dx <= r; dx += 2) {
+            const xx = Math.max(0, Math.min(s - 1, x + dx));
+            sum += gray[yy * s + xx];
+            cnt++;
+          }
+        }
+        const localMean = sum / cnt;
+        const val = gray[y * s + x];
+        mask[y * s + x] = brightBackground ? (val < localMean - 6 ? 255 : 0) : val > localMean + 6 ? 255 : 0;
+      }
+    }
+  } else {
+    const tVal = thresholdMode === 'manual' ? manualThreshold : otsuT;
+    for (let i = 0; i < gray.length; i++) {
+      mask[i] = brightBackground ? (gray[i] < tVal ? 255 : 0) : gray[i] > tVal ? 255 : 0;
+    }
   }
 
-  const edges = new Uint8Array(s * s);
-  let edgePixels = 0;
+  const iters = Math.max(1, Math.min(4, Math.round(morphIterations)));
+  if (morphologyMode === 'erosion') {
+    for (let i = 0; i < iters; i++) mask = erodeMask(mask, s);
+  } else if (morphologyMode === 'dilation') {
+    for (let i = 0; i < iters; i++) mask = dilateMask(mask, s);
+  } else if (morphologyMode === 'open_close') {
+    for (let i = 0; i < iters; i++) mask = dilateMask(mask, s);
+    for (let i = 0; i < iters; i++) mask = erodeMask(mask, s);
+  }
+
+  // Sobel gradient magnitude + Canny-like hysteresis thresholding
+  const rawMag = new Float32Array(s * s);
+  let maxMag = 1;
   let sobelSumFg = 0;
   let fgPixels = 0;
 
@@ -92,14 +208,36 @@ function segmentElectrodeCanvas(
         -gray[(y - 1) * s + (x - 1)] - 2 * gray[(y - 1) * s + x] - gray[(y - 1) * s + (x + 1)] +
         gray[(y + 1) * s + (x - 1)] + 2 * gray[(y + 1) * s + x] + gray[(y + 1) * s + (x + 1)];
       const mag = Math.sqrt(gx * gx + gy * gy);
-      if (mag > cannyThreshold) {
-        edges[idx] = 255;
-        edgePixels++;
-      }
+      rawMag[idx] = mag;
+      if (mag > maxMag) maxMag = mag;
       if (mask[idx] > 0) {
         fgPixels++;
         sobelSumFg += mag;
       }
+    }
+  }
+
+  const sobelNorm = new Uint8Array(s * s);
+  const cannyEdges = new Uint8Array(s * s);
+  const sobelBinary = new Uint8Array(s * s);
+  const edges = new Uint8Array(s * s);
+  let edgePixels = 0;
+
+  for (let i = 0; i < s * s; i++) {
+    const norm = Math.min(255, Math.round((rawMag[i] / maxMag) * 255));
+    sobelNorm[i] = norm;
+    if (rawMag[i] > cannyLow) cannyEdges[i] = 255;
+    if (norm > Math.max(20, cannyLow)) sobelBinary[i] = 255;
+
+    const active =
+      edgeMethod === 'sobel'
+        ? sobelBinary[i]
+        : edgeMethod === 'combined'
+          ? Math.max(cannyEdges[i], sobelBinary[i])
+          : cannyEdges[i];
+    if (active > 0) {
+      edges[i] = 255;
+      edgePixels++;
     }
   }
 
@@ -142,7 +280,7 @@ function segmentElectrodeCanvas(
   const widthDrop = Math.max(0, shaftWidthPx - tipWidthPx);
   const spanY = Math.max(12, tipY - Math.floor(s * 0.35));
   const taperDeg = Number(
-    Math.min(15, Math.max(0.1, (Math.atan((widthDrop / 2) / spanY) * 180) / Math.PI)).toFixed(2)
+    Math.min(15, Math.max(0.1, (Math.atan(widthDrop / 2 / spanY) * 180) / Math.PI)).toFixed(2)
   );
 
   const edgeDensity = Number(((edgePixels / (s * s)) * 100).toFixed(2));
@@ -155,6 +293,8 @@ function segmentElectrodeCanvas(
     gray,
     mask,
     edges,
+    cannyEdges,
+    sobelNorm,
     shaftWidthPx,
     tipWidthPx,
     tipY,
@@ -191,6 +331,57 @@ function buildEdgeOverlayDataUrl(edges: Uint8Array): string {
   return c.toDataURL('image/png');
 }
 
+function buildSobelDataUrl(sobelNorm: Uint8Array): string {
+  const s = ANALYSIS_SIZE;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const out = ctx.createImageData(s, s);
+  for (let i = 0; i < sobelNorm.length; i++) {
+    const p = i * 4;
+    const v = sobelNorm[i];
+    if (v < 12) {
+      out.data[p] = 10;
+      out.data[p + 1] = 12;
+      out.data[p + 2] = 16;
+    } else {
+      out.data[p] = Math.min(255, Math.round(v * 1.1));
+      out.data[p + 1] = Math.min(255, Math.round(v * 0.72));
+      out.data[p + 2] = Math.max(15, Math.min(110, Math.round(255 - v * 0.4)));
+    }
+    out.data[p + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+function buildThresholdDataUrl(mask: Uint8Array): string {
+  const s = ANALYSIS_SIZE;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const out = ctx.createImageData(s, s);
+  for (let i = 0; i < mask.length; i++) {
+    const p = i * 4;
+    if (mask[i] > 0) {
+      out.data[p] = 226;
+      out.data[p + 1] = 232;
+      out.data[p + 2] = 240;
+    } else {
+      out.data[p] = 10;
+      out.data[p + 1] = 12;
+      out.data[p + 2] = 16;
+    }
+    out.data[p + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  return c.toDataURL('image/png');
+}
+
 function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | null): string {
   const s = ANALYSIS_SIZE;
   const c = document.createElement('canvas');
@@ -219,7 +410,6 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
         b *= 0.45;
       }
 
-      // Draw boundary pixel highlights
       const up = y > 0 ? i - s : i;
       const dn = y < s - 1 ? i + s : i;
       const lf = x > 0 ? i - 1 : i;
@@ -253,9 +443,6 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
   return c.toDataURL('image/png');
 }
 
-/**
- * Client-side fallback dual-image analyzer mirroring backend OpenCV metrology.
- */
 export async function analyzeDualImagesClient(options: {
   usedImageSrc: string;
   freshImageSrc?: string | null;
@@ -263,17 +450,44 @@ export async function analyzeDualImagesClient(options: {
   referencePxLength?: number | null;
   referenceMmLength?: number | null;
   cannyThreshold: number;
+  edgeMethod?: EdgeMethod;
+  thresholdMode?: ThresholdMode;
+  manualThreshold?: number;
+  morphologyMode?: MorphologyOp;
+  morphIterations?: number;
   cropBox?: CropBox | null;
 }): Promise<DualImageVisionResult> {
+  const edgeMethod = options.edgeMethod || 'canny';
+  const thresholdMode = options.thresholdMode || 'otsu';
+  const manualThreshold = options.manualThreshold ?? 120;
+  const morphologyMode = options.morphologyMode || 'open_close';
+  const morphIterations = options.morphIterations ?? 1;
+
   const usedImg = await loadImage(options.usedImageSrc);
   const usedSurface = drawCroppedToCanvas(usedImg, options.cropBox);
-  const usedSeg = segmentElectrodeCanvas(usedSurface.ctx, options.cannyThreshold);
+  const usedSeg = segmentElectrodeCanvas(
+    usedSurface.ctx,
+    options.cannyThreshold,
+    edgeMethod,
+    thresholdMode,
+    manualThreshold,
+    morphologyMode,
+    morphIterations
+  );
 
   let freshSeg: SegmentedTool | null = null;
   if (options.freshImageSrc) {
     const freshImg = await loadImage(options.freshImageSrc);
     const freshSurface = drawCroppedToCanvas(freshImg, options.cropBox);
-    freshSeg = segmentElectrodeCanvas(freshSurface.ctx, options.cannyThreshold);
+    freshSeg = segmentElectrodeCanvas(
+      freshSurface.ctx,
+      options.cannyThreshold,
+      edgeMethod,
+      thresholdMode,
+      manualThreshold,
+      morphologyMode,
+      morphIterations
+    );
   }
 
   let mmPerPx: number;
@@ -381,8 +595,12 @@ export async function analyzeDualImagesClient(options: {
     roughness_ra: usedSeg.roughnessRa,
     edge_density: usedSeg.edgeDensity,
     characteristics,
+    canny_b64: buildEdgeOverlayDataUrl(usedSeg.cannyEdges),
+    sobel_b64: buildSobelDataUrl(usedSeg.sobelNorm),
+    threshold_b64: buildThresholdDataUrl(usedSeg.mask),
     edge_overlay_b64: buildEdgeOverlayDataUrl(usedSeg.edges),
     wear_overlay_b64: buildWearOverlayDataUrl(usedSeg, freshSeg),
+    processing_summary: `Edge: ${edgeMethod.toUpperCase()} | Threshold: ${thresholdMode.toUpperCase()} | Morphology: ${morphologyMode.toUpperCase()} (${morphIterations}x)`,
     opencv_accelerated: false,
   };
 }

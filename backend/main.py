@@ -83,6 +83,11 @@ async def analyze_dual_images(
     machining_time: float = Form(25.0),
     canny_low: int = Form(40),
     canny_high: int = Form(120),
+    edge_method: str = Form("canny"),
+    threshold_mode: str = Form("otsu"),
+    manual_threshold: int = Form(120),
+    morphology_mode: str = Form("open_close"),
+    morph_iterations: int = Form(1),
     crop_x: Optional[float] = Form(None),
     crop_y: Optional[float] = Form(None),
     crop_w: Optional[float] = Form(None),
@@ -107,6 +112,11 @@ async def analyze_dual_images(
             canny_low=canny_low,
             canny_high=canny_high,
             crop_box=crop_box,
+            edge_method=edge_method,
+            threshold_mode=threshold_mode,
+            manual_threshold=manual_threshold,
+            morphology_mode=morphology_mode,
+            morph_iterations=morph_iterations,
         )
 
         passport = get_tool_passport(tool_id)

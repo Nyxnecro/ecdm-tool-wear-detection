@@ -1,7 +1,8 @@
 """
 image_processor.py — Post-Experiment Computer Vision Metrology Engine for ECDM Micro-Tools.
 Supports Fresh vs. Used dual-image comparison, ROI cropping, reference-dimension calibration,
-boundary segmentation, wear region highlighting, and overlay generation.
+Canny & Sobel edge extraction, thresholding (Otsu/Manual/Adaptive), morphological erosion/dilation,
+wear region highlighting, and overlay generation.
 """
 
 import base64
@@ -39,46 +40,117 @@ def _decode_and_crop(
     return np.array(resized), orig_w, orig_h
 
 
-def _segment_electrode(rgb: np.ndarray, canny_low: int, canny_high: int) -> Dict[str, Any]:
-    """Segment electrode foreground mask, edges, shaft width (px), tip y-position (px), and roughness."""
+def _otsu_threshold_numpy(gray: np.ndarray) -> int:
+    hist, _ = np.histogram(gray.ravel(), bins=256, range=(0, 256))
+    total = gray.size
+    sum_total = float(np.dot(np.arange(256), hist))
+    sum_b = 0.0
+    w_b = 0
+    max_var = -1.0
+    thresh = 120
+    for t in range(256):
+        w_b += int(hist[t])
+        if w_b == 0:
+            continue
+        w_f = total - w_b
+        if w_f == 0:
+            break
+        sum_b += t * int(hist[t])
+        m_b = sum_b / w_b
+        m_f = (sum_total - sum_b) / w_f
+        var_between = w_b * w_f * ((m_b - m_f) ** 2)
+        if var_between > max_var:
+            max_var = var_between
+            thresh = t
+    return thresh
+
+
+def _segment_electrode(
+    rgb: np.ndarray,
+    canny_low: int,
+    canny_high: int,
+    edge_method: str = "canny",
+    threshold_mode: str = "otsu",
+    manual_threshold: int = 120,
+    morphology_mode: str = "open_close",
+    morph_iterations: int = 1,
+) -> Dict[str, Any]:
+    """Segment electrode mask using configured thresholding & morphology, and compute Canny & Sobel maps."""
     h, w = rgb.shape[:2]
+    iters = max(1, min(4, int(morph_iterations)))
 
     if OPENCV_AVAILABLE:
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-        edges = cv2.Canny(blurred, canny_low, canny_high)
 
-        # Auto-orient polarity: if border background is bright (backlit optical micrograph), invert for Otsu
-        border_vals = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]])
-        border_mean = float(np.mean(border_vals))
-        thresh_flag = cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU if border_mean > 128 else cv2.THRESH_BINARY + cv2.THRESH_OTSU
-        _, binary = cv2.threshold(blurred, 0, 255, thresh_flag)
+        # Canny edges
+        canny_edges = cv2.Canny(blurred, canny_low, canny_high)
 
-        kernel = np.ones((3, 3), np.uint8)
-        mask = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=2)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
-
+        # Sobel gradient magnitude (0-255 uint8)
         sobel_x = cv2.Sobel(blurred, cv2.CV_64F, 1, 0, ksize=3)
         sobel_y = cv2.Sobel(blurred, cv2.CV_64F, 0, 1, ksize=3)
         sobel_mag = np.sqrt(sobel_x ** 2 + sobel_y ** 2)
+        sobel_norm = np.clip((sobel_mag / max(1.0, float(np.max(sobel_mag)))) * 255.0, 0, 255).astype(np.uint8)
+        sobel_binary = ((sobel_norm > max(20, canny_low)).astype(np.uint8)) * 255
+
+        # Auto-orient polarity: if border background is bright (backlit optical micrograph), invert foreground
+        border_vals = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]])
+        bright_bg = float(np.mean(border_vals)) > 128.0
+
+        if threshold_mode == "manual":
+            t_flag = cv2.THRESH_BINARY_INV if bright_bg else cv2.THRESH_BINARY
+            _, binary = cv2.threshold(blurred, int(np.clip(manual_threshold, 5, 250)), 255, t_flag)
+        elif threshold_mode == "adaptive":
+            a_type = cv2.THRESH_BINARY_INV if bright_bg else cv2.THRESH_BINARY
+            binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, a_type, 21, 4)
+        else:
+            t_flag = (cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU) if bright_bg else (cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            _, binary = cv2.threshold(blurred, 0, 255, t_flag)
+
+        kernel = np.ones((3, 3), np.uint8)
+        if morphology_mode == "erosion":
+            mask = cv2.erode(binary, kernel, iterations=iters)
+        elif morphology_mode == "dilation":
+            mask = cv2.dilate(binary, kernel, iterations=iters)
+        elif morphology_mode == "open_close":
+            mask = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=max(1, iters))
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
+        else:
+            mask = binary
+
+        if edge_method == "sobel":
+            edges = sobel_binary
+        elif edge_method == "combined":
+            edges = cv2.bitwise_or(canny_edges, sobel_binary)
+        else:
+            edges = canny_edges
+
+        # Optional erosion on edge mask if user specifically selected erosion
+        if morphology_mode == "erosion" and edge_method != "sobel":
+            # Thin/clean isolated edge speckles using morphological gradient of eroded mask
+            eroded_grad = cv2.morphologyEx(mask, cv2.MORPH_GRADIENT, kernel)
+            edges = cv2.bitwise_or(edges, eroded_grad)
     else:
         gray = np.dot(rgb[..., :3], [0.299, 0.587, 0.114]).astype(np.uint8)
-        border_mean = float(np.mean(np.concatenate([gray[0, :], gray[-1, :]])))
-        mask = ((gray < 120) if border_mean > 128 else (gray > 80)).astype(np.uint8) * 255
+        bright_bg = float(np.mean(np.concatenate([gray[0, :], gray[-1, :]]))) > 128.0
+        t_val = int(manual_threshold) if threshold_mode == "manual" else _otsu_threshold_numpy(gray)
+        mask = ((gray < t_val) if bright_bg else (gray > t_val)).astype(np.uint8) * 255
+
         gx = np.abs(np.diff(gray.astype(np.float64), axis=1, prepend=gray[:, :1]))
         gy = np.abs(np.diff(gray.astype(np.float64), axis=0, prepend=gray[:1, :]))
         sobel_mag = np.sqrt(gx ** 2 + gy ** 2)
-        edges = (sobel_mag > canny_low).astype(np.uint8) * 255
+        sobel_norm = np.clip((sobel_mag / max(1.0, float(np.max(sobel_mag)))) * 255.0, 0, 255).astype(np.uint8)
+        canny_edges = (sobel_mag > canny_low).astype(np.uint8) * 255
+        sobel_binary = (sobel_norm > max(20, canny_low)).astype(np.uint8) * 255
+        edges = sobel_binary if edge_method == "sobel" else (np.maximum(canny_edges, sobel_binary) if edge_method == "combined" else canny_edges)
 
     fg = mask > 0
     row_widths = np.sum(fg, axis=1)
 
-    # Upper shaft region (20% to 55% of image height) gives nominal shaft diameter in px
     upper_rows = row_widths[int(h * 0.20) : int(h * 0.55)]
     nonzero_upper = upper_rows[upper_rows > 8]
     shaft_width_px = float(np.median(nonzero_upper)) if len(nonzero_upper) > 0 else float(w * 0.35)
 
-    # Tip region (lowest row with meaningful foreground >= 15% of shaft width, and lower-quarter tip width)
     min_tip_row_px = max(6.0, shaft_width_px * 0.15)
     tip_y = int(h * 0.85)
     for y in range(h - 4, int(h * 0.15), -1):
@@ -86,7 +158,6 @@ def _segment_electrode(rgb: np.ndarray, canny_low: int, canny_high: int) -> Dict
             tip_y = y
             break
 
-    # Tip-zone width (12 rows above tip)
     tip_band_start = max(0, tip_y - 18)
     tip_band_end = max(tip_band_start + 1, tip_y - 3)
     tip_band_widths = row_widths[tip_band_start:tip_band_end]
@@ -98,7 +169,6 @@ def _segment_electrode(rgb: np.ndarray, canny_low: int, canny_high: int) -> Dict
     edge_density = float(round((edge_pixels / max(1, edges.size)) * 100.0, 2))
     ra_um = float(round(np.clip(float(np.mean(sobel_mag[fg])) / 42.0 if fg_pixels > 0 else 0.8, 0.35, 6.50), 2))
 
-    # Estimate flank taper angle from upper shaft width vs tip-band width
     width_drop_px = max(0.0, shaft_width_px - tip_width_px)
     span_y_px = max(12.0, float(tip_y - int(h * 0.35)))
     taper_rad = np.arctan((width_drop_px / 2.0) / span_y_px)
@@ -108,6 +178,8 @@ def _segment_electrode(rgb: np.ndarray, canny_low: int, canny_high: int) -> Dict
         "gray": gray,
         "mask": mask,
         "edges": edges,
+        "canny_edges": canny_edges,
+        "sobel_norm": sobel_norm,
         "shaft_width_px": shaft_width_px,
         "tip_width_px": tip_width_px,
         "tip_y": tip_y,
@@ -125,11 +197,30 @@ def _encode_png_b64(rgb: np.ndarray) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _build_edge_visual(edges: np.ndarray) -> str:
+def _build_edge_visual(edges: np.ndarray, rgb_color: Tuple[int, int, int] = (82, 168, 255)) -> str:
     h, w = edges.shape
     canvas = np.zeros((h, w, 3), dtype=np.uint8)
     canvas[:, :] = [10, 12, 16]
-    canvas[edges > 0] = [82, 168, 255]
+    canvas[edges > 0] = list(rgb_color)
+    return _encode_png_b64(canvas)
+
+
+def _build_sobel_visual(sobel_norm: np.ndarray) -> str:
+    h, w = sobel_norm.shape
+    canvas = np.zeros((h, w, 3), dtype=np.uint8)
+    # Amber-cyan gradient magnitude map
+    canvas[:, :, 0] = np.clip(sobel_norm * 1.1, 0, 255).astype(np.uint8)
+    canvas[:, :, 1] = np.clip(sobel_norm * 0.72, 0, 255).astype(np.uint8)
+    canvas[:, :, 2] = np.clip(255 - sobel_norm * 0.4, 15, 110).astype(np.uint8)
+    canvas[sobel_norm < 12] = [10, 12, 16]
+    return _encode_png_b64(canvas)
+
+
+def _build_threshold_visual(mask: np.ndarray) -> str:
+    h, w = mask.shape
+    canvas = np.zeros((h, w, 3), dtype=np.uint8)
+    canvas[:, :] = [10, 12, 16]
+    canvas[mask > 0] = [226, 232, 240]
     return _encode_png_b64(canvas)
 
 
@@ -138,14 +229,13 @@ def _build_overlay_visual(
     used_seg: Dict[str, Any],
     fresh_seg: Optional[Dict[str, Any]],
 ) -> str:
-    """Create side-by-side-aligned visual overlay showing fresh reference outline, worn contour, and lost area."""
+    """Create aligned visual overlay showing fresh reference outline, worn contour, and lost area."""
     overlay = used_rgb.copy().astype(np.float32) * 0.55
     used_fg = used_seg["mask"] > 0
 
     if fresh_seg is not None:
         fresh_fg = fresh_seg["mask"] > 0
         lost_mask = fresh_fg & (~used_fg)
-        # Highlight worn/missing material region in red
         overlay[lost_mask, 0] = np.clip(overlay[lost_mask, 0] + 175, 0, 255)
         overlay[lost_mask, 1] = overlay[lost_mask, 1] * 0.45
         overlay[lost_mask, 2] = overlay[lost_mask, 2] * 0.45
@@ -154,7 +244,6 @@ def _build_overlay_visual(
             fresh_contours, _ = cv2.findContours(fresh_seg["mask"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             cv2.drawContours(overlay, fresh_contours, -1, (56, 189, 248), 2)
     else:
-        # Highlight high-gradient/eroded tip perimeter if no fresh image supplied
         edge_mask = used_seg["edges"] > 0
         overlay[edge_mask, 0] = 245
         overlay[edge_mask, 1] = 158
@@ -176,21 +265,43 @@ def analyze_tool_images(
     canny_low: int = 40,
     canny_high: int = 120,
     crop_box: Optional[Tuple[float, float, float, float]] = None,
+    edge_method: str = "canny",
+    threshold_mode: str = "otsu",
+    manual_threshold: int = 120,
+    morphology_mode: str = "open_close",
+    morph_iterations: int = 1,
 ) -> Dict[str, Any]:
     """
-    Analyze used electrode micrograph (and optional fresh reference image) with explicit calibration tracking.
+    Analyze used electrode micrograph (and optional fresh reference image) with configurable
+    Canny/Sobel edge extraction, thresholding, and morphological erosion/dilation.
     """
     used_rgb, used_w, used_h = _decode_and_crop(used_image_bytes, crop_box)
-    used_seg = _segment_electrode(used_rgb, canny_low, canny_high)
+    used_seg = _segment_electrode(
+        used_rgb,
+        canny_low=canny_low,
+        canny_high=canny_high,
+        edge_method=edge_method,
+        threshold_mode=threshold_mode,
+        manual_threshold=manual_threshold,
+        morphology_mode=morphology_mode,
+        morph_iterations=morph_iterations,
+    )
 
     fresh_seg: Optional[Dict[str, Any]] = None
     if fresh_image_bytes:
         fresh_rgb, _, _ = _decode_and_crop(fresh_image_bytes, crop_box)
-        fresh_seg = _segment_electrode(fresh_rgb, canny_low, canny_high)
+        fresh_seg = _segment_electrode(
+            fresh_rgb,
+            canny_low=canny_low,
+            canny_high=canny_high,
+            edge_method=edge_method,
+            threshold_mode=threshold_mode,
+            manual_threshold=manual_threshold,
+            morphology_mode=morphology_mode,
+            morph_iterations=morph_iterations,
+        )
 
-    # Determine pixel-to-mm scale and calibration status
     if reference_px_length and reference_mm_length and reference_px_length > 5 and reference_mm_length > 0:
-        # User calibrated a known pixel span directly in the viewer (scaled from natural image to ANALYSIS_SIZE)
         scale_factor = ANALYSIS_SIZE / max(1.0, float(used_w))
         effective_px = reference_px_length * scale_factor
         mm_per_px = float(reference_mm_length) / max(1.0, effective_px)
@@ -201,7 +312,6 @@ def analyze_tool_images(
         calibration_mode = "calibrated"
         calibration_note = f"Calibrated using fresh reference shaft width ({known_diameter_mm:.3f} mm)."
     else:
-        # Uncalibrated heuristic fallback — explicitly marked as estimated
         mm_per_px = float(known_diameter_mm) / max(20.0, used_seg["shaft_width_px"])
         calibration_mode = "estimated"
         calibration_note = "Uncalibrated image: scale estimated from assumed electrode diameter."
@@ -233,7 +343,6 @@ def analyze_tool_images(
         )
         profile_change_pct = visible_material_loss_pct
 
-    # Derived geometric descriptors
     corner_rounding_um = float(
         round(np.clip(14.0 + (tip_recession_mm * 310.0) + (diameter_reduction_mm * 190.0), 10.0, 140.0), 1)
     )
@@ -278,8 +387,12 @@ def analyze_tool_images(
         "roughness_ra": used_seg["roughness_ra"],
         "edge_density": used_seg["edge_density"],
         "characteristics": characteristics,
-        "edge_overlay_b64": _build_edge_visual(used_seg["edges"]),
+        "canny_b64": _build_edge_visual(used_seg["canny_edges"], (82, 168, 255)),
+        "sobel_b64": _build_sobel_visual(used_seg["sobel_norm"]),
+        "threshold_b64": _build_threshold_visual(used_seg["mask"]),
+        "edge_overlay_b64": _build_edge_visual(used_seg["edges"], (82, 168, 255)),
         "wear_overlay_b64": _build_overlay_visual(used_rgb, used_seg, fresh_seg),
+        "processing_summary": f"Edge: {edge_method.upper()} | Threshold: {threshold_mode.upper()} | Morphology: {morphology_mode.upper()} ({morph_iterations}x)",
         "opencv_accelerated": OPENCV_AVAILABLE,
     }
 

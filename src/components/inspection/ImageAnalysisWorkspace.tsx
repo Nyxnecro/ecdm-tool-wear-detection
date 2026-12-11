@@ -18,8 +18,11 @@ import {
 import {
   ActiveAnalysisBundle,
   CropBox,
+  EdgeMethod,
   ExperimentRecord,
+  MorphologyOp,
   ProcessParams,
+  ThresholdMode,
   ToolPassport,
   WorkspaceTab,
 } from '@/types/analysis';
@@ -37,7 +40,7 @@ interface ImageAnalysisWorkspaceProps {
 
 const ACCEPTED_TYPES = '.png,.jpg,.jpeg,.tif,.tiff,image/png,image/jpeg,image/tiff';
 
-type ViewerMode = 'side-by-side' | 'overlay' | 'grid';
+type ViewerMode = 'side-by-side' | 'overlay' | 'processing' | 'grid';
 
 export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
   bundle,
@@ -52,7 +55,13 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
 
   const [viewerMode, setViewerMode] = useState<ViewerMode>('side-by-side');
   const [showAdvancedTools, setShowAdvancedTools] = useState<boolean>(false);
+  const [showDipPanel, setShowDipPanel] = useState<boolean>(true);
   const [cannyThreshold, setCannyThreshold] = useState<number>(40);
+  const [edgeMethod, setEdgeMethod] = useState<EdgeMethod>('canny');
+  const [thresholdMode, setThresholdMode] = useState<ThresholdMode>('otsu');
+  const [manualThreshold, setManualThreshold] = useState<number>(120);
+  const [morphologyMode, setMorphologyMode] = useState<MorphologyOp>('open_close');
+  const [morphIterations, setMorphIterations] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
   const [enableCrop, setEnableCrop] = useState<boolean>(false);
   const [cropBox, setCropBox] = useState<CropBox>({ x: 0.1, y: 0.05, w: 0.8, h: 0.9 });
@@ -127,6 +136,14 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
         referenceMmLength: calMeasuredPx ? calKnownMm : null,
         params: bundle.params,
         cannyLow: cannyThreshold,
+        processing: {
+          edgeMethod,
+          thresholdMode,
+          manualThreshold,
+          morphologyMode,
+          morphIterations,
+          cannyLow: cannyThreshold,
+        },
         cropBox: enableCrop ? cropBox : null,
       });
 
@@ -136,7 +153,7 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
         classification: res.classification,
         rul: res.rul,
       });
-      setViewerMode('overlay');
+      setViewerMode((prev) => (prev === 'processing' ? 'processing' : 'overlay'));
       setStatusMessage({
         type: 'ok',
         text: `Analysis complete (${res.vision.calibration_mode} scale).`,
@@ -229,16 +246,27 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
 
       {/* STEP 1: SETUP & UPLOAD */}
       <div className="tech-card p-5 bg-[#0a0a0a] border border-white/[0.1] space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-medium text-white">1. Experiment Setup &amp; Image Upload</span>
-          <button
-            type="button"
-            onClick={() => setShowAdvancedTools((v) => !v)}
-            className="text-xs text-accent flex items-center gap-1 hover:underline"
-          >
-            <span>Calibration &amp; Crop Options</span>
-            {showAdvancedTools ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setShowDipPanel((v) => !v)}
+              className="text-xs text-accent flex items-center gap-1 hover:underline"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Image Processing (Canny / Sobel / Erosion / Threshold)</span>
+              {showDipPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedTools((v) => !v)}
+              className="text-xs text-neutral-300 flex items-center gap-1 hover:text-white"
+            >
+              <span>Calibration &amp; Crop</span>
+              {showAdvancedTools ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
@@ -378,6 +406,154 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
           </div>
         </div>
 
+        {/* Collapsible Image Processing Pipeline Controls */}
+        {showDipPanel && (
+          <div className="p-4 bg-black/50 border border-white/[0.08] space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-accent">
+                Image Processing Pipeline (OpenCV / Canvas)
+              </span>
+              <span className="text-[11px] text-neutral-400">
+                Outputs feed edge detection, contour segmentation &amp; 4-stage inspection
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* 1. Edge Detection Method */}
+              <div className="space-y-2">
+                <label className="text-neutral-300 font-medium block">Edge Detector</label>
+                <div className="grid grid-cols-3 border border-white/15 bg-black p-0.5 text-[11px]">
+                  {[
+                    { id: 'canny', label: 'Canny' },
+                    { id: 'sobel', label: 'Sobel' },
+                    { id: 'combined', label: 'Combined' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setEdgeMethod(opt.id as EdgeMethod)}
+                      className={`py-1.5 transition-colors ${
+                        edgeMethod === opt.id
+                          ? 'bg-accent text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-neutral-400 text-[11px]">Canny sensitivity</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="15"
+                      max="80"
+                      value={cannyThreshold}
+                      onChange={(e) => setCannyThreshold(Number(e.target.value))}
+                      className="w-24 accent-[#52a8ff]"
+                    />
+                    <span className="font-mono text-white w-6 text-right">{cannyThreshold}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Thresholding Mode */}
+              <div className="space-y-2">
+                <label className="text-neutral-300 font-medium block">Thresholding</label>
+                <div className="grid grid-cols-3 border border-white/15 bg-black p-0.5 text-[11px]">
+                  {[
+                    { id: 'otsu', label: 'Otsu Auto' },
+                    { id: 'manual', label: 'Manual' },
+                    { id: 'adaptive', label: 'Adaptive' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setThresholdMode(opt.id as ThresholdMode)}
+                      className={`py-1.5 transition-colors ${
+                        thresholdMode === opt.id
+                          ? 'bg-accent text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {thresholdMode === 'manual' ? (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-neutral-400 text-[11px]">Binary cutoff</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min="20"
+                        max="235"
+                        value={manualThreshold}
+                        onChange={(e) => setManualThreshold(Number(e.target.value))}
+                        className="w-24 accent-[#52a8ff]"
+                      />
+                      <span className="font-mono text-white w-7 text-right">{manualThreshold}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-neutral-500 pt-1">
+                    {thresholdMode === 'otsu'
+                      ? 'Automatic histogram threshold separation.'
+                      : 'Local mean neighborhood thresholding.'}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Morphological Filter */}
+              <div className="space-y-2">
+                <label className="text-neutral-300 font-medium block">Morphology Filter</label>
+                <div className="grid grid-cols-4 border border-white/15 bg-black p-0.5 text-[11px]">
+                  {[
+                    { id: 'open_close', label: 'Open+Close' },
+                    { id: 'erosion', label: 'Erosion' },
+                    { id: 'dilation', label: 'Dilation' },
+                    { id: 'none', label: 'None' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMorphologyMode(opt.id as MorphologyOp)}
+                      className={`py-1.5 px-1 transition-colors truncate ${
+                        morphologyMode === opt.id
+                          ? 'bg-accent text-black font-semibold'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {morphologyMode !== 'none' ? (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-neutral-400 text-[11px]">Kernel iterations</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min="1"
+                        max="4"
+                        value={morphIterations}
+                        onChange={(e) => setMorphIterations(Number(e.target.value))}
+                        className="w-24 accent-[#52a8ff]"
+                      />
+                      <span className="font-mono text-white w-4 text-right">{morphIterations}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-neutral-500 pt-1">
+                    Raw threshold mask without erosion or dilation.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Collapsible Calibration / Crop Drawer */}
         {showAdvancedTools && (
           <div className="p-4 bg-black/50 border border-white/[0.08] space-y-3 text-xs">
@@ -436,20 +612,6 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
                   </button>
                 </div>
               )}
-
-              <div className="inline-flex items-center gap-2 ml-auto">
-                <Sliders className="w-3.5 h-3.5 text-accent" />
-                <span className="text-neutral-400">Edge sensitivity:</span>
-                <input
-                  type="range"
-                  min="15"
-                  max="80"
-                  value={cannyThreshold}
-                  onChange={(e) => setCannyThreshold(Number(e.target.value))}
-                  className="w-24 accent-[#52a8ff]"
-                />
-                <span className="font-mono text-white">{cannyThreshold}</span>
-              </div>
             </div>
 
             {enableCrop && (
@@ -514,6 +676,7 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
               {[
                 { id: 'side-by-side', label: 'Fresh vs Used' },
                 { id: 'overlay', label: 'Wear Overlay' },
+                { id: 'processing', label: 'Processing Stages' },
                 { id: 'grid', label: 'All 4 Views' },
               ].map((m) => (
                 <button
@@ -611,6 +774,62 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
                     <span className="text-xs text-neutral-500">Click Analyze Images to generate</span>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {viewerMode === 'processing' && (
+            <div className="space-y-3">
+              {bundle.vision?.processing_summary && (
+                <div className="px-3 py-1.5 bg-black/70 border border-white/[0.08] font-mono text-[11px] text-accent flex items-center justify-between gap-2">
+                  <span>{bundle.vision.processing_summary}</span>
+                  <span className="text-neutral-500">4-Stage DIP Output</span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  {
+                    label: '1. Threshold + Morphology Mask',
+                    sub: `${thresholdMode.toUpperCase()} • ${morphologyMode.replace('_', '+').toUpperCase()}`,
+                    src: bundle.vision?.threshold_b64,
+                  },
+                  {
+                    label: '2. Canny Edge Map',
+                    sub: `Low=${cannyThreshold}`,
+                    src: bundle.vision?.canny_b64,
+                  },
+                  {
+                    label: '3. Sobel Gradient Magnitude',
+                    sub: '3×3 Gx/Gy Magnitude',
+                    src: bundle.vision?.sobel_b64,
+                  },
+                  {
+                    label: '4. Active Edge Boundaries',
+                    sub: `${edgeMethod.toUpperCase()} Contour`,
+                    src: bundle.vision?.edge_overlay_b64,
+                  },
+                ].map((stage) => (
+                  <div key={stage.label} className="bg-[#050505] border border-white/[0.08] p-2.5">
+                    <div className="flex items-center justify-between text-[11px] mb-1.5">
+                      <span className="text-white font-medium">{stage.label}</span>
+                      <span className="font-mono text-[10px] text-neutral-400">{stage.sub}</span>
+                    </div>
+                    <div className="aspect-square bg-black flex items-center justify-center overflow-auto">
+                      {stage.src ? (
+                        <img
+                          src={stage.src}
+                          alt={stage.label}
+                          style={{ transform: `scale(${zoom})`, transformOrigin: 'center' }}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <span className="text-[11px] text-neutral-500">
+                          Click Analyze Images to generate
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

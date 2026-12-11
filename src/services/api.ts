@@ -5,6 +5,7 @@ import {
   CropBox,
   DualImageVisionResult,
   ExperimentRecord,
+  ImageProcessingOptions,
   MaintenancePlanItem,
   ProcessParams,
   RulPredictionResult,
@@ -136,6 +137,7 @@ class EcdmApiClient {
     referenceMmLength?: number | null;
     params: ProcessParams;
     cannyLow: number;
+    processing?: Partial<ImageProcessingOptions>;
     cropBox?: CropBox | null;
   }): Promise<{
     vision: DualImageVisionResult;
@@ -143,6 +145,15 @@ class EcdmApiClient {
     rul: RulPredictionResult;
     source: 'backend' | 'browser';
   }> {
+    const proc: ImageProcessingOptions = {
+      edgeMethod: input.processing?.edgeMethod ?? 'canny',
+      thresholdMode: input.processing?.thresholdMode ?? 'otsu',
+      manualThreshold: input.processing?.manualThreshold ?? 120,
+      morphologyMode: input.processing?.morphologyMode ?? 'open_close',
+      morphIterations: input.processing?.morphIterations ?? 1,
+      cannyLow: input.processing?.cannyLow ?? input.cannyLow,
+    };
+
     if (this.isOnline) {
       try {
         const form = new FormData();
@@ -160,8 +171,13 @@ class EcdmApiClient {
         form.append('electrolyte', String(input.params.electrolyte));
         form.append('feed_rate', String(input.params.feedRate));
         form.append('machining_time', String(input.params.machiningTime));
-        form.append('canny_low', String(input.cannyLow));
-        form.append('canny_high', String(Math.min(240, input.cannyLow * 3)));
+        form.append('canny_low', String(proc.cannyLow));
+        form.append('canny_high', String(Math.min(240, proc.cannyLow * 3)));
+        form.append('edge_method', proc.edgeMethod);
+        form.append('threshold_mode', proc.thresholdMode);
+        form.append('manual_threshold', String(proc.manualThreshold));
+        form.append('morphology_mode', proc.morphologyMode);
+        form.append('morph_iterations', String(proc.morphIterations));
         if (input.cropBox) {
           form.append('crop_x', String(input.cropBox.x));
           form.append('crop_y', String(input.cropBox.y));
@@ -190,7 +206,12 @@ class EcdmApiClient {
       knownDiameterMm: input.knownDiameterMm,
       referencePxLength: input.referencePxLength,
       referenceMmLength: input.referenceMmLength,
-      cannyThreshold: input.cannyLow,
+      cannyThreshold: proc.cannyLow,
+      edgeMethod: proc.edgeMethod,
+      thresholdMode: proc.thresholdMode,
+      manualThreshold: proc.manualThreshold,
+      morphologyMode: proc.morphologyMode,
+      morphIterations: proc.morphIterations,
       cropBox: input.cropBox,
     });
 

@@ -27,6 +27,19 @@ export interface ProcessParams {
   machiningTime: number;
 }
 
+export type EdgeMethod = 'canny' | 'sobel' | 'combined';
+export type ThresholdMode = 'otsu' | 'manual' | 'adaptive';
+export type MorphologyOp = 'open_close' | 'erosion' | 'dilation' | 'none';
+
+export interface ImageProcessingOptions {
+  edgeMethod: EdgeMethod;
+  thresholdMode: ThresholdMode;
+  manualThreshold: number;
+  morphologyMode: MorphologyOp;
+  morphIterations: number;
+  cannyLow: number;
+}
+
 export interface CropBox {
   x: number;
   y: number;
@@ -54,8 +67,12 @@ export interface DualImageVisionResult {
   roughness_ra: number;
   edge_density: number;
   characteristics: string[];
+  canny_b64?: string;
+  sobel_b64?: string;
+  threshold_b64?: string;
   edge_overlay_b64: string;
   wear_overlay_b64: string;
+  processing_summary?: string;
   opencv_accelerated?: boolean;
 }
 

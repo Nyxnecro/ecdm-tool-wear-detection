@@ -88,12 +88,24 @@ def run_checks() -> None:
                     "fresh_file": ("fresh.png", f1, "image/png"),
                     "used_file": ("used.png", f2, "image/png"),
                 },
-                data={"tool_id": "TEST-TOOL-999", "known_diameter_mm": "0.5"},
+                data={
+                    "tool_id": "TEST-TOOL-999",
+                    "known_diameter_mm": "0.5",
+                    "edge_method": "sobel",
+                    "threshold_mode": "manual",
+                    "manual_threshold": "125",
+                    "morphology_mode": "erosion",
+                    "morph_iterations": "2",
+                },
             )
         assert r_img.status_code == 200, r_img.text
         img_data = r_img.json()
         assert img_data["vision"]["calibration_mode"] == "calibrated"
         assert img_data["vision"]["wear_overlay_b64"].startswith("data:image/png;base64,")
+        assert img_data["vision"]["canny_b64"].startswith("data:image/png;base64,")
+        assert img_data["vision"]["sobel_b64"].startswith("data:image/png;base64,")
+        assert img_data["vision"]["threshold_b64"].startswith("data:image/png;base64,")
+        assert "SOBEL" in img_data["vision"]["processing_summary"]
 
         # 6. Prototype CSV training + PDF Export
         r_proto = client.post("/api/ml/train-prototype")
