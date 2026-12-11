@@ -30,7 +30,7 @@ This platform is designed strictly for **post-experiment assessment and predicti
 | Tab / Module | Capabilities |
 |---|---|
 | **1. Dashboard** | Live summary KPIs (experiments, tools analysed, average wear, health breakdown, average RUL), wear progression chart, condition distribution, maintenance alerts, and recent records. |
-| **2. Analyze (Image Analysis & AI)** | Side-by-side Fresh vs. Used image upload, zoom (`1.0x–3.0x`), ROI crop, 2-point pixel calibration, OpenCV/Canvas edge detection & wear-region overlay, calibrated vs. estimated dimensional table, AI classification, and experiment saving. |
+| **2. Analyze (Image Analysis & AI)** | Side-by-side Fresh vs. Used image upload, zoom (`1.0x–3.0x`), ROI crop, 2-point pixel calibration, OpenCV/Canvas image processing pipeline (**Canny**, **Sobel** edge detection, **Otsu / Manual / Adaptive thresholding**, **Erosion / Dilation / Open+Close** morphology), 4-stage processing viewer & wear-region overlay, calibrated vs. estimated dimensional table, AI classification, and experiment saving. |
 | **3. RUL & Plan** | Dedicated RUL calculator (experimental regression when `>= 3` runs exist for a tool, otherwise explicitly labelled indicative baseline) + prioritized Predictive Maintenance Planner. |
 | **4. Records (Experiment DB & Passports)** | Full CRUD experiment database (search by ID, filter by category/date, edit, delete with confirmation, side-by-side comparison) and **Digital Tool Passports** tracking complete tool lifecycles. |
 | **5. Analytics & ML** | Six interactive charts (Wear vs. Time, Wear % vs. Duration, Voltage vs. Wear, Experiment Comparison, Condition Distribution, Actual vs. Predicted) with CSV export + XGBoost & Random Forest training controls. |
