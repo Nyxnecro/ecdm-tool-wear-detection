@@ -1,7 +1,7 @@
 /**
  * App.tsx — ECDM//PULSE Post-Experiment Tool Wear Assessment & Predictive Maintenance Platform
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import ReportMaker from '@/components/ReportMaker';
@@ -20,7 +20,11 @@ import {
   ToolPassport,
   WorkspaceTab,
 } from '@/types/analysis';
-import { estimateRulClient } from '@/utils/wearPhysics';
+import {
+  buildExperimentRecordFromBundle,
+  estimateRulClient,
+  getEffectiveWearMm,
+} from '@/utils/wearPhysics';
 
 const EMPTY_SUMMARY: AnalyticsSummary = {
   total_experiments: 0,
@@ -195,6 +199,67 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Include active unsaved analysis live in Dashboard/Analytics/Maintenance so graphs & KPIs update immediately
+  const activeUnsavedRecord = useMemo<ExperimentRecord | null>(() => {
+    if (!bundle.vision || !bundle.classification || !bundle.rul) return null;
+    const rec = buildExperimentRecordFromBundle(bundle);
+    if (experiments.some((e) => e.experiment_id === rec.experiment_id)) return null;
+    return rec;
+  }, [bundle, experiments]);
+
+  const displayExperiments = useMemo(
+    () => (activeUnsavedRecord ? [activeUnsavedRecord, ...experiments] : experiments),
+    [activeUnsavedRecord, experiments]
+  );
+
+  const displaySummary = useMemo<AnalyticsSummary>(() => {
+    if (!activeUnsavedRecord) return summary;
+    const all = displayExperiments;
+    const dist = { Fresh: 0, 'Normal Wear': 0, 'Moderate Wear': 0, 'Critical Wear': 0 };
+    for (const e of all) {
+      if (e.ai_classification in dist) dist[e.ai_classification]++;
+    }
+    const toolIds = new Set(all.map((e) => e.tool_id));
+    const avgWear = all.reduce((acc, e) => acc + getEffectiveWearMm(e), 0) / Math.max(1, all.length);
+    const ruls = all.map((e) => e.rul_percentage).filter((v): v is number => typeof v === 'number');
+    const avgRul = ruls.length > 0 ? Number((ruls.reduce((a, b) => a + b, 0) / ruls.length).toFixed(1)) : null;
+    return {
+      total_experiments: all.length,
+      total_tools: Math.max(summary.total_tools, toolIds.size),
+      average_wear_mm: Number(avgWear.toFixed(4)),
+      average_rul_pct: avgRul,
+      distribution: dist,
+      normal_count: dist.Fresh + dist['Normal Wear'],
+      inspection_count: dist['Moderate Wear'],
+      critical_count: dist['Critical Wear'],
+      includes_sample_data: false,
+    };
+  }, [activeUnsavedRecord, displayExperiments, summary]);
+
+  const displayMaintenance = useMemo<MaintenancePlanItem[]>(() => {
+    if (!activeUnsavedRecord || !bundle.rul) return maintenanceItems;
+    const matchedTool = tools.find((t) => t.tool_id === activeUnsavedRecord.tool_id);
+    const activeItem: MaintenancePlanItem = {
+      tool_id: activeUnsavedRecord.tool_id,
+      material: matchedTool?.material || 'Tungsten Carbide (WC-Co)',
+      experiment_id: activeUnsavedRecord.experiment_id,
+      experiment_date: activeUnsavedRecord.experiment_date,
+      condition: activeUnsavedRecord.ai_classification,
+      measured_wear_mm: getEffectiveWearMm(activeUnsavedRecord),
+      wear_percentage: activeUnsavedRecord.wear_percentage,
+      rul_remaining_min: activeUnsavedRecord.rul_remaining_min ?? null,
+      rul_percentage: activeUnsavedRecord.rul_percentage ?? null,
+      is_indicative_rul: bundle.rul.is_indicative,
+      recommendation: activeUnsavedRecord.maintenance_action,
+      priority: activeUnsavedRecord.maintenance_priority,
+      reason: activeUnsavedRecord.maintenance_reason,
+      is_sample: false,
+    };
+    const others = maintenanceItems.filter((m) => m.tool_id !== activeItem.tool_id);
+    const rank: Record<string, number> = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+    return [activeItem, ...others].sort((a, b) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3));
+  }, [activeUnsavedRecord, bundle.rul, maintenanceItems, tools]);
+
   return (
     <div className="min-h-screen bg-bg text-white flex flex-col overflow-x-hidden">
       <Header
@@ -207,9 +272,13 @@ export default function App() {
       <main className="flex-1">
         {activeTab === 'dashboard' && (
           <DashboardTab
-            summary={summary}
-            experiments={experiments}
-            maintenanceItems={maintenanceItems}
+            summary={displaySummary}
+            experiments={displayExperiments}
+            maintenanceItems={displayMaintenance}
+            hasUnsavedSession={Boolean(activeUnsavedRecord)}
+            onSaveActiveSession={
+              activeUnsavedRecord ? () => void handleExperimentSaved(activeUnsavedRecord) : undefined
+            }
             onNavigateTab={setActiveTab}
             onLoadExperiment={(exp) => handleLoadExperiment(exp, 'inspection')}
           />
@@ -230,7 +299,7 @@ export default function App() {
           <RulAndMaintenanceTab
             bundle={bundle}
             tools={tools}
-            maintenanceItems={maintenanceItems}
+            maintenanceItems={displayMaintenance}
             onBundleChange={setBundle}
             onInspectToolPassport={handleInspectToolPassport}
           />
@@ -250,7 +319,7 @@ export default function App() {
 
         {activeTab === 'analytics' && (
           <AnalyticsTab
-            experiments={experiments}
+            experiments={displayExperiments}
             backendConnected={backendConnected}
             modelStatus={modelStatus}
             onModelStatusChange={setModelStatus}
@@ -260,7 +329,7 @@ export default function App() {
         {activeTab === 'reports' && (
           <ReportMaker
             bundle={bundle}
-            experiments={experiments}
+            experiments={displayExperiments}
             backendConnected={backendConnected}
           />
         )}

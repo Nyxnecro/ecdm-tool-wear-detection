@@ -1,4 +1,5 @@
 import {
+  ActiveAnalysisBundle,
   ClassificationResult,
   ExperimentRecord,
   MaintenanceAction,
@@ -8,6 +9,54 @@ import {
   WearCategory,
   WearProgressionPoint,
 } from '@/types/analysis';
+
+export function getEffectiveWearMm(e: Pick<ExperimentRecord, 'tip_recession_mm' | 'effective_wear_mm' | 'wear_percentage'>): number {
+  return Math.max(e.tip_recession_mm, e.effective_wear_mm ?? (e.wear_percentage / 100) * 0.25);
+}
+
+export function buildExperimentRecordFromBundle(bundle: ActiveAnalysisBundle): ExperimentRecord {
+  const vision = bundle.vision!;
+  const classification = bundle.classification!;
+  const rul = bundle.rul!;
+  return {
+    experiment_id: bundle.experimentId.trim() || `EXP-${new Date().getFullYear()}-001`,
+    tool_id: bundle.toolId.trim() || 'TOOL-WC-01',
+    experiment_date: bundle.experimentDate,
+    fresh_image_data: bundle.freshImageSrc,
+    used_image_data: bundle.usedImageSrc,
+    overlay_image_data: vision.wear_overlay_b64,
+    machining_duration_min: bundle.params.machiningTime,
+    voltage_v: bundle.params.voltage,
+    duty_cycle: bundle.params.dutyCycle,
+    pulse_on_us: bundle.params.pulseOn,
+    electrolyte_wt_pct: bundle.params.electrolyte,
+    feed_rate_um_s: bundle.params.feedRate,
+    calibration_scale_mm_per_px: vision.calibration_scale_mm_per_px,
+    calibration_mode: vision.calibration_mode,
+    initial_diameter_mm: vision.initial_diameter_mm,
+    used_diameter_mm: vision.used_diameter_mm,
+    diameter_reduction_mm: vision.diameter_reduction_mm,
+    tip_recession_mm: vision.tip_recession_mm,
+    effective_wear_mm: vision.effective_wear_mm,
+    corner_rounding_um: vision.corner_rounding_um,
+    side_taper_deg: vision.side_taper_deg,
+    wear_volume_mm3: vision.wear_volume_mm3,
+    wear_percentage: vision.wear_percentage,
+    roughness_ra_um: vision.roughness_ra,
+    ai_classification: classification.ai_classification,
+    classification_confidence: classification.classification_confidence,
+    predicted_wear_mm: classification.predicted_wear_mm,
+    rul_remaining_min: rul.estimated_remaining_min,
+    rul_percentage: rul.rul_percentage,
+    rul_method: rul.rul_method,
+    maintenance_action: rul.maintenance_action,
+    maintenance_priority: rul.maintenance_priority,
+    maintenance_reason: rul.maintenance_reason,
+    characteristics: vision.characteristics,
+    notes: bundle.notes,
+    is_sample: false,
+  };
+}
 
 export function classifyWearCategory(wearMm: number, wearLimitMm = 0.25): WearCategory {
   const ratio = wearMm / Math.max(0.05, wearLimitMm);

@@ -27,7 +27,7 @@ import {
   WorkspaceTab,
 } from '@/types/analysis';
 import { ecdmApi } from '@/services/api';
-import { getWearColor } from '@/utils/wearPhysics';
+import { buildExperimentRecordFromBundle, getWearColor } from '@/utils/wearPhysics';
 
 interface ImageAnalysisWorkspaceProps {
   bundle: ActiveAnalysisBundle;
@@ -178,43 +178,7 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
     setIsSaving(true);
     setStatusMessage(null);
     try {
-      const record: ExperimentRecord = {
-        experiment_id: bundle.experimentId.trim(),
-        tool_id: bundle.toolId.trim(),
-        experiment_date: bundle.experimentDate,
-        fresh_image_data: bundle.freshImageSrc,
-        used_image_data: bundle.usedImageSrc,
-        overlay_image_data: bundle.vision.wear_overlay_b64,
-        machining_duration_min: bundle.params.machiningTime,
-        voltage_v: bundle.params.voltage,
-        duty_cycle: bundle.params.dutyCycle,
-        pulse_on_us: bundle.params.pulseOn,
-        electrolyte_wt_pct: bundle.params.electrolyte,
-        feed_rate_um_s: bundle.params.feedRate,
-        calibration_scale_mm_per_px: bundle.vision.calibration_scale_mm_per_px,
-        calibration_mode: bundle.vision.calibration_mode,
-        initial_diameter_mm: bundle.vision.initial_diameter_mm,
-        used_diameter_mm: bundle.vision.used_diameter_mm,
-        diameter_reduction_mm: bundle.vision.diameter_reduction_mm,
-        tip_recession_mm: bundle.vision.tip_recession_mm,
-        corner_rounding_um: bundle.vision.corner_rounding_um,
-        side_taper_deg: bundle.vision.side_taper_deg,
-        wear_volume_mm3: bundle.vision.wear_volume_mm3,
-        wear_percentage: bundle.vision.wear_percentage,
-        roughness_ra_um: bundle.vision.roughness_ra,
-        ai_classification: bundle.classification.ai_classification,
-        classification_confidence: bundle.classification.classification_confidence,
-        predicted_wear_mm: bundle.classification.predicted_wear_mm,
-        rul_remaining_min: bundle.rul.estimated_remaining_min,
-        rul_percentage: bundle.rul.rul_percentage,
-        rul_method: bundle.rul.rul_method,
-        maintenance_action: bundle.rul.maintenance_action,
-        maintenance_priority: bundle.rul.maintenance_priority,
-        maintenance_reason: bundle.rul.maintenance_reason,
-        characteristics: bundle.vision.characteristics,
-        notes: bundle.notes,
-        is_sample: false,
-      };
+      const record = buildExperimentRecordFromBundle(bundle);
       await onExperimentSaved(record);
       setStatusMessage({
         type: 'ok',
@@ -946,6 +910,33 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
                 </div>
                 <div className="text-white font-semibold">{bundle.rul.maintenance_action}</div>
                 <p className="text-neutral-400 text-[11px] leading-snug">{bundle.rul.maintenance_reason}</p>
+              </div>
+
+              {/* Quick Actions directly below classification */}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={handleSaveExperiment}
+                  className="btn-square py-2 px-3.5 text-xs font-medium flex-1 justify-center"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSaving ? 'Saving...' : 'Save Experiment'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('dashboard')}
+                  className="btn-ghost py-2 px-3 text-xs"
+                >
+                  Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('analytics')}
+                  className="btn-ghost py-2 px-3 text-xs"
+                >
+                  Graphs
+                </button>
               </div>
             </div>
           ) : (

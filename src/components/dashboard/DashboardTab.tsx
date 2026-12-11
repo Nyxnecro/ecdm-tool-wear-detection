@@ -19,6 +19,8 @@ interface DashboardTabProps {
   summary: AnalyticsSummary;
   experiments: ExperimentRecord[];
   maintenanceItems: MaintenancePlanItem[];
+  hasUnsavedSession?: boolean;
+  onSaveActiveSession?: () => void;
   onNavigateTab: (tab: WorkspaceTab) => void;
   onLoadExperiment: (exp: ExperimentRecord) => void;
 }
@@ -33,6 +35,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   summary,
   experiments,
   maintenanceItems,
+  hasUnsavedSession = false,
+  onSaveActiveSession,
   onNavigateTab,
   onLoadExperiment,
 }) => {
@@ -66,6 +70,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {hasUnsavedSession && onSaveActiveSession && (
+            <button
+              type="button"
+              onClick={onSaveActiveSession}
+              className="px-3.5 py-2.5 border border-accent/40 bg-accent/15 text-accent text-xs font-mono hover:bg-accent/25 transition-colors"
+            >
+              Save Active Analysis to DB
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigateTab('inspection')}
@@ -312,7 +325,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         <span className="text-neutral-400 font-normal">• {exp.tool_id}</span>
                       </div>
                       <div className="text-[11px] text-neutral-400">
-                        {exp.tip_recession_mm.toFixed(3)} mm • {exp.ai_classification}
+                        {getEffectiveWear(exp).toFixed(3)} mm ({exp.wear_percentage.toFixed(0)}%) • {exp.ai_classification}
                       </div>
                     </div>
                     <button
