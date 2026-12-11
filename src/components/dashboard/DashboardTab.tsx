@@ -116,7 +116,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <div className="tech-card p-5 bg-[#0a0a0a] border border-white/[0.1]">
           <span className="text-xs text-neutral-400 block">Tool Health Summary</span>
           <div className="flex items-center gap-3 mt-2 font-mono text-sm">
-            <span className="text-[#4ade80] font-semibold">{summary.normal_count} OK</span>
+            <span className="text-[#4ade80] font-semibold">{summary.normal_count} Fresh</span>
             <span className="text-[#f59e0b] font-semibold">{summary.inspection_count} Inspect</span>
             <span className="text-[#ef4444] font-semibold">{summary.critical_count} Critical</span>
           </div>
@@ -273,10 +273,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <div className="space-y-2.5">
                 {maintenanceItems.slice(0, 3).map((item) => {
                   const color = getWearColor(item.condition);
+                  const isSeverelyDamaged =
+                    item.condition === 'Critical Wear' &&
+                    (item.wear_percentage >= 130 || item.measured_wear_mm >= 0.325);
                   return (
                     <div
                       key={item.tool_id}
-                      className="p-3 bg-black/50 border border-white/[0.08] space-y-1"
+                      className="p-3 bg-black/50 border border-white/[0.08] space-y-1.5"
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-mono font-semibold text-white flex items-center gap-1.5">
@@ -288,9 +291,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                           {item.tool_id}
                         </span>
                         <span className="font-mono text-[10.5px] font-semibold" style={{ color }}>
-                          {item.priority}
+                          {isSeverelyDamaged ? 'Damaged • Replace Now' : item.priority}
                         </span>
                       </div>
+                      {isSeverelyDamaged && (
+                        <div className="text-[11px] font-mono text-[#ef4444]">
+                          Tool heavily damaged / almost unusable ({item.wear_percentage.toFixed(0)}% wear)
+                        </div>
+                      )}
                       <div className="text-xs text-neutral-200 font-medium">{item.recommendation}</div>
                     </div>
                   );

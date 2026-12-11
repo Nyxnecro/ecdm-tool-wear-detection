@@ -905,8 +905,10 @@ export const ImageAnalysisWorkspace: React.FC<ImageAnalysisWorkspaceProps> = ({
 
               {/* Maintenance Advice */}
               <div className="p-3 bg-black/70 border border-accent/30 text-xs space-y-1">
-                <div className="text-accent font-medium">
-                  Recommendation ({bundle.rul.maintenance_priority} Priority)
+                <div className={`font-medium ${bundle.vision.wear_percentage >= 130 ? 'text-[#ef4444]' : 'text-accent'}`}>
+                  {bundle.vision.wear_percentage >= 130
+                    ? 'Damaged / Almost Unusable — Replace Now (Critical Priority)'
+                    : `Recommendation (${bundle.rul.maintenance_priority} Priority)`}
                 </div>
                 <div className="text-white font-semibold">{bundle.rul.maintenance_action}</div>
                 <p className="text-neutral-400 text-[11px] leading-snug">{bundle.rul.maintenance_reason}</p>

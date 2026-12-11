@@ -52,11 +52,15 @@ def recommend_maintenance(
     est_suffix = " (based on indicative baseline RUL)" if is_indicative else ""
 
     if wear_category == "Critical Wear" or ratio >= 1.0:
+        severe = ratio >= 1.30
         return {
             "action": "Replace tool before the next machining operation",
             "priority": "Critical",
             "reason": (
-                f"Measured wear ({measured_wear_mm:.3f} mm) has reached or exceeded the "
+                f"Tool is heavily damaged and almost unusable ({measured_wear_mm:.3f} mm, {ratio * 100:.0f}% of "
+                f"{wear_limit_mm:.3f} mm limit). Replace now before continuing machining."
+                if severe
+                else f"Measured wear ({measured_wear_mm:.3f} mm) has reached or exceeded the "
                 f"{wear_limit_mm:.3f} mm threshold. Further machining risks hole taper error or tip fracture."
             ),
         }

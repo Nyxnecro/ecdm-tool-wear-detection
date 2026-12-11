@@ -454,10 +454,17 @@ export const RulAndMaintenanceTab: React.FC<RulAndMaintenanceTabProps> = ({
                     </td>
                     <td className="py-3 pr-3 whitespace-nowrap">
                       <span className={`px-2 py-0.5 text-[10px] uppercase border ${priorityBadgeClass(item.priority)}`}>
-                        {item.priority}
+                        {item.condition === 'Critical Wear' && (item.wear_percentage >= 130 || item.measured_wear_mm >= 0.325)
+                          ? 'Damaged / Replace Now'
+                          : item.priority}
                       </span>
                     </td>
                     <td className="py-3 pr-4 max-w-sm">
+                      {item.condition === 'Critical Wear' && (item.wear_percentage >= 130 || item.measured_wear_mm >= 0.325) && (
+                        <div className="text-[11px] font-mono text-[#ef4444] mb-0.5">
+                          Damaged / Almost Unusable — Replace Now
+                        </div>
+                      )}
                       <div className="text-white font-semibold">{item.recommendation}</div>
                       <p className="text-[11px] font-sans text-neutral-400 mt-0.5 leading-snug">{item.reason}</p>
                     </td>

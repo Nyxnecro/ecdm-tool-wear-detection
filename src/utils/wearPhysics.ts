@@ -90,12 +90,17 @@ export function getMaintenanceRecommendation(
   const estSuffix = isIndicative ? ' (based on indicative baseline RUL)' : '';
 
   if (category === 'Critical Wear' || ratio >= 1.0) {
+    const severe = ratio >= 1.3;
     return {
       action: 'Replace tool before the next machining operation',
       priority: 'Critical',
-      reason: `Measured wear (${measuredWearMm.toFixed(3)} mm) has reached or exceeded the ${wearLimitMm.toFixed(
-        3
-      )} mm threshold. Continuing risks hole taper error or tip fracture.`,
+      reason: severe
+        ? `Tool is heavily damaged and almost unusable (${measuredWearMm.toFixed(3)} mm, ${(ratio * 100).toFixed(
+            0
+          )}% of ${wearLimitMm.toFixed(3)} mm limit). Replace now before continuing machining.`
+        : `Measured wear (${measuredWearMm.toFixed(3)} mm) has reached or exceeded the ${wearLimitMm.toFixed(
+            3
+          )} mm threshold. Continuing risks hole taper error or tip fracture.`,
     };
   }
 
