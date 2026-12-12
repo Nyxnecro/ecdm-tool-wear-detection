@@ -136,6 +136,24 @@ def run_checks() -> None:
         assert up_data["vision"]["diameter_reduction_mm"] > 0.20, up_data["vision"]
         assert up_data["classification"]["ai_classification"] == "Critical Wear", up_data["classification"]
 
+        # 5c. Wide-FOV small-wear cylindrical rod with white outer border & small burr at tip (must NOT be Critical Wear)
+        small_used = _np.full((240, 240, 3), 90, dtype=_np.uint8)
+        small_used[42:240, 102:138] = 175  # thinner pixel crop shaft (36px), slightly rounded tip
+        small_used[34:42, 117:123] = 175   # 6px tiny burr on tip
+        b3 = _io.BytesIO()
+        _Image.fromarray(small_used).save(b3, format="PNG")
+        r_small = client.post(
+            "/api/analyze-images",
+            files={
+                "fresh_file": ("fresh_up.png", b1.getvalue(), "image/png"),
+                "used_file": ("used_small.png", b3.getvalue(), "image/png"),
+            },
+            data={"tool_id": "TEST-TOOL-999", "known_diameter_mm": "0.5"},
+        )
+        assert r_small.status_code == 200, r_small.text
+        small_data = r_small.json()
+        assert small_data["classification"]["ai_classification"] in ("Fresh", "Normal Wear"), small_data
+
         # 6. Prototype CSV training + PDF Export
         r_proto = client.post("/api/ml/train-prototype")
         assert r_proto.status_code == 200

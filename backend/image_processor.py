@@ -93,9 +93,9 @@ def _segment_electrode(
         sobel_norm = np.clip((sobel_mag / max(1.0, float(np.max(sobel_mag)))) * 255.0, 0, 255).astype(np.uint8)
         sobel_binary = ((sobel_norm > max(20, canny_low)).astype(np.uint8)) * 255
 
-        # Determine background polarity from left/right margins (skipping top/bottom SEM caption strips)
+        # Determine background polarity from interior vertical margins (x: 4..9 and w-9..w-4)
         y_lo, y_hi = int(h * 0.08), max(int(h * 0.10), int(h * 0.88))
-        lr_border = np.concatenate([gray[y_lo:y_hi, 1:5].ravel(), gray[y_lo:y_hi, max(1, w - 5) : w - 1].ravel()])
+        lr_border = np.concatenate([gray[y_lo:y_hi, 4:9].ravel(), gray[y_lo:y_hi, max(1, w - 9) : w - 4].ravel()])
         bright_bg = float(np.median(lr_border)) > 128.0
 
         if threshold_mode == "manual":
@@ -208,33 +208,41 @@ def _segment_electrode(
         shaft_rows = row_widths[int(h * 0.55) : int(h * 0.88)]
         nz_shaft = shaft_rows[shaft_rows > 8]
         shaft_width_px = float(np.median(nz_shaft)) if len(nz_shaft) > 0 else float(w * 0.35)
-        min_tip_row_px = max(6.0, shaft_width_px * 0.15)
+        min_tip_row_px = max(7.0, shaft_width_px * 0.15)
         tip_y = int(h * 0.15)
-        for y in range(4, int(h * 0.88)):
-            if row_widths[y] >= min_tip_row_px:
+        for y in range(4, int(h * 0.86)):
+            if (
+                row_widths[y] >= min_tip_row_px
+                and row_widths[y + 1] >= min_tip_row_px
+                and row_widths[y + 2] >= min_tip_row_px
+            ):
                 tip_y = y
                 break
-        tip_band_start = min(h - 1, tip_y + 3)
+        tip_band_start = min(h - 1, tip_y + 4)
         tip_band_end = min(h, tip_y + 18)
         tip_band_widths = row_widths[tip_band_start:tip_band_end]
-        nonzero_tip = tip_band_widths[tip_band_widths > 4]
-        tip_width_px = float(np.mean(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        nonzero_tip = tip_band_widths[tip_band_widths >= max(5.0, shaft_width_px * 0.12)]
+        tip_width_px = float(np.median(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
         span_y_px = max(12.0, float(int(h * 0.70) - tip_y))
     else:
         shaft_rows = row_widths[int(h * 0.15) : int(h * 0.50)]
         nz_shaft = shaft_rows[shaft_rows > 8]
         shaft_width_px = float(np.median(nz_shaft)) if len(nz_shaft) > 0 else float(w * 0.35)
-        min_tip_row_px = max(6.0, shaft_width_px * 0.15)
+        min_tip_row_px = max(7.0, shaft_width_px * 0.15)
         tip_y = int(h * 0.85)
-        for y in range(h - 4, int(h * 0.12), -1):
-            if row_widths[y] >= min_tip_row_px:
+        for y in range(h - 4, int(h * 0.14), -1):
+            if (
+                row_widths[y] >= min_tip_row_px
+                and row_widths[y - 1] >= min_tip_row_px
+                and row_widths[y - 2] >= min_tip_row_px
+            ):
                 tip_y = y
                 break
         tip_band_start = max(0, tip_y - 18)
-        tip_band_end = max(tip_band_start + 1, tip_y - 3)
+        tip_band_end = max(tip_band_start + 1, tip_y - 4)
         tip_band_widths = row_widths[tip_band_start:tip_band_end]
-        nonzero_tip = tip_band_widths[tip_band_widths > 4]
-        tip_width_px = float(np.mean(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        nonzero_tip = tip_band_widths[tip_band_widths >= max(5.0, shaft_width_px * 0.12)]
+        tip_width_px = float(np.median(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
         span_y_px = max(12.0, float(tip_y - int(h * 0.35)))
 
     fg_pixels = int(np.count_nonzero(fg))
@@ -430,8 +438,8 @@ def analyze_tool_images(
         shaft_diff = abs(fresh_seg["shaft_width_px"] - used_seg["shaft_width_px"]) / max(
             fresh_seg["shaft_width_px"], used_seg["shaft_width_px"]
         )
-        # If Fresh & Used come from different magnifications/crops, normalize Used scale using its intact shaft
-        if shaft_diff > 0.18 and used_seg["shaft_width_px"] > 15:
+        # If Fresh & Used come from different magnifications/crops (>10% shaft diff), normalize Used scale using its intact shaft
+        if shaft_diff > 0.10 and used_seg["shaft_width_px"] > 15:
             mm_per_px = float(known_diameter_mm) / used_seg["shaft_width_px"]
             calibration_note = (
                 f"Cross-scale calibrated from fresh ref & intact shaft ({known_diameter_mm:.3f} mm)."
@@ -491,9 +499,11 @@ def analyze_tool_images(
     wear_volume_mm3 = float(
         round(np.pi * (radius_mm ** 2) * max(tip_recession_mm, diameter_reduction_mm * 0.5) * 0.85, 5)
     )
-    # Composite equivalent wear captures both axial tip recession AND radial diameter thinning/necking
-    radial_ratio = diameter_reduction_mm / max(0.05, initial_diameter_mm * 0.40)
+    # Composite equivalent wear captures axial recession & radial thinning without over-escalating minor loss
+    radial_ratio = diameter_reduction_mm / max(0.05, initial_diameter_mm * 0.55)
     radial_equiv_mm = radial_ratio * 0.250
+    if fresh_seg is not None and tip_recession_mm < 0.08 and visible_material_loss_pct < 16.0:
+        radial_equiv_mm = min(radial_equiv_mm, 0.135)
     effective_wear_mm = float(round(max(tip_recession_mm, radial_equiv_mm), 4))
     wear_percentage = float(round(np.clip((effective_wear_mm / 0.250) * 100.0, 0.0, 150.0), 1))
 

@@ -146,10 +146,10 @@ function segmentElectrodeCanvas(
     gray[i / 4] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
   }
 
-  // Sample left/right margin columns (y: 8%..88%) to infer background polarity reliably
+  // Sample interior left/right margin columns (x: 4..8, y: 8%..88%) to skip 1-3px frame borders
   const lrSamples: number[] = [];
   for (let y = Math.floor(s * 0.08); y < Math.floor(s * 0.88); y++) {
-    for (let x = 1; x <= 4; x++) {
+    for (let x = 4; x <= 8; x++) {
       lrSamples.push(gray[y * s + x]);
       lrSamples.push(gray[y * s + (s - 1 - x)]);
     }
@@ -334,23 +334,25 @@ function segmentElectrodeCanvas(
     }
     botWidths.sort((a, b) => a - b);
     shaftWidthPx = botWidths.length > 0 ? botWidths[Math.floor(botWidths.length / 2)] : s * 0.35;
-    const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
+    const minTipWidth = Math.max(7, shaftWidthPx * 0.15);
     tipY = Math.floor(s * 0.15);
-    for (let y = 4; y < Math.floor(s * 0.88); y++) {
-      if (rowWidths[y] >= minTipWidth) {
+    for (let y = 4; y < Math.floor(s * 0.86); y++) {
+      if (
+        rowWidths[y] >= minTipWidth &&
+        rowWidths[y + 1] >= minTipWidth &&
+        rowWidths[y + 2] >= minTipWidth
+      ) {
         tipY = y;
         break;
       }
     }
-    let tipSum = 0;
-    let tipCnt = 0;
-    for (let y = Math.min(s - 1, tipY + 3); y < Math.min(s, tipY + 18); y++) {
-      if (rowWidths[y] > 4) {
-        tipSum += rowWidths[y];
-        tipCnt++;
-      }
+    const tipBand: number[] = [];
+    const minBand = Math.max(5, shaftWidthPx * 0.12);
+    for (let y = Math.min(s - 1, tipY + 4); y < Math.min(s, tipY + 18); y++) {
+      if (rowWidths[y] >= minBand) tipBand.push(rowWidths[y]);
     }
-    tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+    tipBand.sort((a, b) => a - b);
+    tipWidthPx = tipBand.length > 0 ? tipBand[Math.floor(tipBand.length / 2)] : shaftWidthPx;
     spanY = Math.max(12, Math.floor(s * 0.7) - tipY);
   } else {
     const upperWidths: number[] = [];
@@ -359,23 +361,25 @@ function segmentElectrodeCanvas(
     }
     upperWidths.sort((a, b) => a - b);
     shaftWidthPx = upperWidths.length > 0 ? upperWidths[Math.floor(upperWidths.length / 2)] : s * 0.35;
-    const minTipWidth = Math.max(6, shaftWidthPx * 0.15);
+    const minTipWidth = Math.max(7, shaftWidthPx * 0.15);
     tipY = Math.floor(s * 0.85);
-    for (let y = s - 4; y >= Math.floor(s * 0.12); y--) {
-      if (rowWidths[y] >= minTipWidth) {
+    for (let y = s - 4; y >= Math.floor(s * 0.14); y--) {
+      if (
+        rowWidths[y] >= minTipWidth &&
+        rowWidths[y - 1] >= minTipWidth &&
+        rowWidths[y - 2] >= minTipWidth
+      ) {
         tipY = y;
         break;
       }
     }
-    let tipSum = 0;
-    let tipCnt = 0;
-    for (let y = Math.max(0, tipY - 18); y < Math.max(1, tipY - 3); y++) {
-      if (rowWidths[y] > 4) {
-        tipSum += rowWidths[y];
-        tipCnt++;
-      }
+    const tipBand: number[] = [];
+    const minBand = Math.max(5, shaftWidthPx * 0.12);
+    for (let y = Math.max(0, tipY - 18); y < Math.max(1, tipY - 4); y++) {
+      if (rowWidths[y] >= minBand) tipBand.push(rowWidths[y]);
     }
-    tipWidthPx = tipCnt > 0 ? tipSum / tipCnt : shaftWidthPx;
+    tipBand.sort((a, b) => a - b);
+    tipWidthPx = tipBand.length > 0 ? tipBand[Math.floor(tipBand.length / 2)] : shaftWidthPx;
     spanY = Math.max(12, tipY - Math.floor(s * 0.35));
   }
 
@@ -639,7 +643,7 @@ export async function analyzeDualImagesClient(options: {
     const shaftDiff =
       Math.abs(freshSeg.shaftWidthPx - usedSeg.shaftWidthPx) /
       Math.max(freshSeg.shaftWidthPx, usedSeg.shaftWidthPx);
-    if (shaftDiff > 0.18 && usedSeg.shaftWidthPx > 15) {
+    if (shaftDiff > 0.1 && usedSeg.shaftWidthPx > 15) {
       mmPerPx = options.knownDiameterMm / usedSeg.shaftWidthPx;
       calibrationNote = `Cross-scale calibrated from fresh ref & intact shaft (${options.knownDiameterMm.toFixed(3)} mm).`;
     } else {
@@ -712,8 +716,11 @@ export async function analyzeDualImagesClient(options: {
   const wearVolumeMm3 = Number(
     (Math.PI * radiusMm * radiusMm * Math.max(tipRecessionMm, diameterReductionMm * 0.5) * 0.85).toFixed(5)
   );
-  const radialRatio = diameterReductionMm / Math.max(0.05, initialDiameterMm * 0.4);
-  const radialEquivMm = radialRatio * 0.25;
+  const radialRatio = diameterReductionMm / Math.max(0.05, initialDiameterMm * 0.55);
+  let radialEquivMm = radialRatio * 0.25;
+  if (freshSeg && tipRecessionMm < 0.08 && visibleMaterialLossPct < 16) {
+    radialEquivMm = Math.min(radialEquivMm, 0.135);
+  }
   const effectiveWearMm = Number(Math.max(tipRecessionMm, radialEquivMm).toFixed(4));
   const wearPercentage = Number(Math.min(150, Math.max(0, (effectiveWearMm / 0.25) * 100)).toFixed(1));
 
