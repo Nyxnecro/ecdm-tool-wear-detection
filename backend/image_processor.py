@@ -126,10 +126,13 @@ def _segment_electrode(
         if total_fg_ratio > 0.65 or (lr_edge_fg > 0.55 and total_fg_ratio > 0.35):
             mask = 255 - mask
 
-        # Drop thin 1-3px full-width frame border artifact lines at extreme top/bottom
+        # Drop thin 1-3px full-width/full-height frame border artifact lines at outer perimeter
         for br in [0, 1, 2, h - 3, h - 2, h - 1]:
-            if 0 <= br < h and int(np.count_nonzero(mask[br, :])) > int(w * 0.80):
+            if 0 <= br < h and int(np.count_nonzero(mask[br, :])) > int(w * 0.78):
                 mask[br, :] = 0
+        for bc in [0, 1, 2, w - 3, w - 2, w - 1]:
+            if 0 <= bc < w and int(np.count_nonzero(mask[:, bc])) > int(h * 0.75):
+                mask[:, bc] = 0
 
         # Connected-component filter: drop tiny speckles and thin full-width SEM text/scale bars
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -223,6 +226,11 @@ def _segment_electrode(
         tip_band_widths = row_widths[tip_band_start:tip_band_end]
         nonzero_tip = tip_band_widths[tip_band_widths >= max(5.0, shaft_width_px * 0.12)]
         tip_width_px = float(np.median(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        shoulder_y = tip_y
+        for y in range(tip_y, int(h * 0.90)):
+            if row_widths[y] >= shaft_width_px * 0.78:
+                shoulder_y = y
+                break
         span_y_px = max(12.0, float(int(h * 0.70) - tip_y))
     else:
         shaft_rows = row_widths[int(h * 0.15) : int(h * 0.50)]
@@ -243,6 +251,11 @@ def _segment_electrode(
         tip_band_widths = row_widths[tip_band_start:tip_band_end]
         nonzero_tip = tip_band_widths[tip_band_widths >= max(5.0, shaft_width_px * 0.12)]
         tip_width_px = float(np.median(nonzero_tip)) if len(nonzero_tip) > 0 else shaft_width_px
+        shoulder_y = tip_y
+        for y in range(tip_y, int(h * 0.10), -1):
+            if row_widths[y] >= shaft_width_px * 0.78:
+                shoulder_y = y
+                break
         span_y_px = max(12.0, float(tip_y - int(h * 0.35)))
 
     fg_pixels = int(np.count_nonzero(fg))
@@ -267,6 +280,7 @@ def _segment_electrode(
         "shaft_width_px": shaft_width_px,
         "tip_width_px": tip_width_px,
         "tip_y": tip_y,
+        "shoulder_y": shoulder_y,
         "fg_pixels": fg_pixels,
         "edge_density": edge_density,
         "roughness_ra": ra_um,
@@ -308,24 +322,29 @@ def _build_threshold_visual(mask: np.ndarray) -> str:
     return _encode_png_b64(canvas)
 
 
-def _align_fresh_mask(used_seg: Dict[str, Any], fresh_seg: Dict[str, Any]) -> np.ndarray:
+def _align_fresh_mask(
+    used_seg: Dict[str, Any],
+    fresh_seg: Dict[str, Any],
+    cross_scale: bool = False,
+) -> np.ndarray:
     """Align fresh mask vertically, normalize shaft scale if camera crops differ, and center horizontally."""
     mask = fresh_seg["mask"].copy()
     h, w = mask.shape
-    if fresh_seg["orientation"] != used_seg["orientation"]:
+    flipped = fresh_seg["orientation"] != used_seg["orientation"]
+    if flipped:
         mask = mask[::-1, :]
 
-    # If fresh & used images were captured/cropped at different shaft pixel widths (>12%), match shaft scale
     f_shaft = max(12.0, float(fresh_seg["shaft_width_px"]))
     u_shaft = max(12.0, float(used_seg["shaft_width_px"]))
     scale_ratio = u_shaft / f_shaft
-    if abs(scale_ratio - 1.0) > 0.12 and 0.4 <= scale_ratio <= 4.0:
+
+    # Scale horizontally when shaft pixel widths differ (>8%) or aspect/crops differ
+    if (abs(scale_ratio - 1.0) > 0.08 or cross_scale) and 0.4 <= scale_ratio <= 4.0:
         new_w = max(16, int(round(w * scale_ratio)))
         if OPENCV_AVAILABLE:
             scaled = cv2.resize(mask, (new_w, h), interpolation=cv2.INTER_NEAREST)
         else:
             scaled = np.array(Image.fromarray(mask).resize((new_w, h), Image.Resampling.NEAREST))
-        # Recenter horizontally from scaled fresh centroid to used centroid
         nz_x = np.where(scaled > 0)[1]
         scaled_cx = float(np.mean(nz_x)) if len(nz_x) > 0 else new_w * 0.5
         shift_x = int(round(used_seg["centroid_x"] - scaled_cx))
@@ -334,31 +353,57 @@ def _align_fresh_mask(used_seg: Dict[str, Any], fresh_seg: Dict[str, Any]) -> np
             sx = dx - shift_x
             if 0 <= sx < new_w:
                 out[:, dx] = scaled[:, sx]
-        return out
+    else:
+        shift_x = int(round(used_seg["centroid_x"] - fresh_seg["centroid_x"]))
+        if abs(shift_x) > 4:
+            out = np.zeros_like(mask)
+            if 0 < shift_x < w:
+                out[:, shift_x:] = mask[:, : w - shift_x]
+            elif shift_x < 0 and abs(shift_x) < w:
+                s = abs(shift_x)
+                out[:, : w - s] = mask[:, s:]
+        else:
+            out = mask
 
-    shift_x = int(round(used_seg["centroid_x"] - fresh_seg["centroid_x"]))
-    if abs(shift_x) > 4:
-        shifted = np.zeros_like(mask)
-        if shift_x > 0 and shift_x < w:
-            shifted[:, shift_x:] = mask[:, : w - shift_x]
-        elif shift_x < 0 and abs(shift_x) < w:
-            s = abs(shift_x)
-            shifted[:, : w - s] = mask[:, s:]
-        mask = shifted
-    return mask
+    # In cross-scale / unaligned framing, align Fresh tip vertically to Used tip so background sky is not flagged red
+    if cross_scale or flipped:
+        fresh_tip = (h - 1 - fresh_seg["tip_y"]) if flipped else fresh_seg["tip_y"]
+        shift_y = int(round(used_seg["tip_y"] - fresh_tip))
+        if abs(shift_y) > 2:
+            v_shifted = np.zeros_like(out)
+            if shift_y > 0:
+                if shift_y < h:
+                    v_shifted[shift_y:, :] = out[: h - shift_y, :]
+            else:
+                sy = abs(shift_y)
+                if sy < h:
+                    v_shifted[: h - sy, :] = out[sy:, :]
+            # Extend base shaft if aligned shift lifted bottom/top slightly inside frame
+            if used_seg["orientation"] == "up" and shift_y < 0 and abs(shift_y) < h:
+                ref_row = max(0, h - 1 - abs(shift_y) - 2)
+                for r in range(ref_row + 1, h):
+                    v_shifted[r, :] = v_shifted[ref_row, :]
+            elif used_seg["orientation"] == "down" and shift_y > 0 and shift_y < h:
+                ref_row = min(h - 1, shift_y + 2)
+                for r in range(0, ref_row):
+                    v_shifted[r, :] = v_shifted[ref_row, :]
+            out = v_shifted
+
+    return out
 
 
 def _build_overlay_visual(
     used_rgb: np.ndarray,
     used_seg: Dict[str, Any],
     fresh_seg: Optional[Dict[str, Any]],
+    cross_scale: bool = False,
 ) -> str:
     """Create aligned visual overlay showing fresh reference outline, worn contour, and lost area."""
     overlay = used_rgb.copy().astype(np.float32) * 0.55
     used_fg = used_seg["mask"] > 0
 
     if fresh_seg is not None:
-        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg)
+        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg, cross_scale=cross_scale)
         fresh_fg = aligned_fresh_mask > 0
         lost_mask = fresh_fg & (~used_fg)
         overlay[lost_mask, 0] = np.clip(overlay[lost_mask, 0] + 175, 0, 255)
@@ -413,8 +458,9 @@ def analyze_tool_images(
     )
 
     fresh_seg: Optional[Dict[str, Any]] = None
+    is_cross_scale = False
     if fresh_image_bytes:
-        fresh_rgb, _, _ = _decode_and_crop(fresh_image_bytes, crop_box)
+        fresh_rgb, fresh_w, fresh_h = _decode_and_crop(fresh_image_bytes, crop_box)
         fresh_seg = _segment_electrode(
             fresh_rgb,
             canny_low=canny_low,
@@ -425,6 +471,11 @@ def analyze_tool_images(
             morphology_mode=morphology_mode,
             morph_iterations=morph_iterations,
         )
+        shaft_diff = abs(fresh_seg["shaft_width_px"] - used_seg["shaft_width_px"]) / max(
+            1.0, fresh_seg["shaft_width_px"], used_seg["shaft_width_px"]
+        )
+        aspect_diff = abs((fresh_w / max(1.0, fresh_h)) - (used_w / max(1.0, used_h)))
+        is_cross_scale = shaft_diff > 0.08 or aspect_diff > 0.15
 
     if reference_px_length and reference_mm_length and reference_px_length > 5 and reference_mm_length > 0:
         scale_factor = ANALYSIS_SIZE / max(1.0, float(used_w))
@@ -435,11 +486,7 @@ def analyze_tool_images(
         calibration_note = f"Calibrated from user reference ({reference_mm_length:.3f} mm over {reference_px_length:.1f} px)."
     elif fresh_seg is not None and known_diameter_mm > 0 and fresh_seg["shaft_width_px"] > 10:
         fresh_mm_per_px = float(known_diameter_mm) / fresh_seg["shaft_width_px"]
-        shaft_diff = abs(fresh_seg["shaft_width_px"] - used_seg["shaft_width_px"]) / max(
-            fresh_seg["shaft_width_px"], used_seg["shaft_width_px"]
-        )
-        # If Fresh & Used come from different magnifications/crops (>10% shaft diff), normalize Used scale using its intact shaft
-        if shaft_diff > 0.10 and used_seg["shaft_width_px"] > 15:
+        if is_cross_scale and used_seg["shaft_width_px"] > 15:
             mm_per_px = float(known_diameter_mm) / used_seg["shaft_width_px"]
             calibration_note = (
                 f"Cross-scale calibrated from fresh ref & intact shaft ({known_diameter_mm:.3f} mm)."
@@ -458,18 +505,28 @@ def analyze_tool_images(
         initial_diameter_mm = float(round(fresh_seg["tip_width_px"] * fresh_mm_per_px, 4))
         used_diameter_mm = float(round(used_seg["tip_width_px"] * mm_per_px, 4))
         diameter_reduction_mm = float(round(max(0.0, initial_diameter_mm - used_diameter_mm), 4))
-        if fresh_seg["orientation"] == used_seg["orientation"]:
+        if is_cross_scale:
+            # Measure tip recession from Used tool's necking/taper morphology (immune to camera sky offsets)
+            if used_seg["tip_width_px"] < used_seg["shaft_width_px"] * 0.78:
+                neck_depth_px = abs(float(used_seg["shoulder_y"] - used_seg["tip_y"]))
+                width_loss_px = max(0.0, float(used_seg["shaft_width_px"] - used_seg["tip_width_px"]))
+                tip_recession_mm = float(round((neck_depth_px * 0.42 + width_loss_px * 0.22) * mm_per_px, 4))
+            else:
+                width_loss_px = max(0.0, float(used_seg["shaft_width_px"] - used_seg["tip_width_px"]))
+                tip_recession_mm = float(round(width_loss_px * mm_per_px * 0.45, 4))
+        elif fresh_seg["orientation"] == used_seg["orientation"]:
             if used_seg["orientation"] == "up":
                 tip_recession_px = max(0.0, float(used_seg["tip_y"] - fresh_seg["tip_y"]))
             else:
                 tip_recession_px = max(0.0, float(fresh_seg["tip_y"] - used_seg["tip_y"]))
+            tip_recession_mm = float(round(tip_recession_px * mm_per_px, 4))
         else:
             fresh_len = float(fresh_seg["tip_y"]) if fresh_seg["orientation"] == "down" else float(ANALYSIS_SIZE - fresh_seg["tip_y"])
             used_len = float(used_seg["tip_y"]) if used_seg["orientation"] == "down" else float(ANALYSIS_SIZE - used_seg["tip_y"])
             tip_recession_px = max(0.0, fresh_len - used_len)
-        tip_recession_mm = float(round(tip_recession_px * mm_per_px, 4))
+            tip_recession_mm = float(round(tip_recession_px * mm_per_px, 4))
 
-        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg)
+        aligned_fresh_mask = _align_fresh_mask(used_seg, fresh_seg, cross_scale=is_cross_scale)
         fresh_fg = aligned_fresh_mask > 0
         used_fg = used_seg["mask"] > 0
         lost_pixels = int(np.count_nonzero(fresh_fg & (~used_fg)))
@@ -546,7 +603,7 @@ def analyze_tool_images(
         "sobel_b64": _build_sobel_visual(used_seg["sobel_norm"]),
         "threshold_b64": _build_threshold_visual(used_seg["mask"]),
         "edge_overlay_b64": _build_edge_visual(used_seg["edges"], (82, 168, 255)),
-        "wear_overlay_b64": _build_overlay_visual(used_rgb, used_seg, fresh_seg),
+        "wear_overlay_b64": _build_overlay_visual(used_rgb, used_seg, fresh_seg, cross_scale=is_cross_scale),
         "processing_summary": f"Edge: {edge_method.upper()} | Threshold: {threshold_mode.upper()} | Morphology: {morphology_mode.upper()} ({morph_iterations}x)",
         "opencv_accelerated": OPENCV_AVAILABLE,
     }

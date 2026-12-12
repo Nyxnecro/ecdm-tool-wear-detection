@@ -345,8 +345,11 @@ def api_maintenance_plan(include_samples: bool = Query(True)) -> Dict[str, Any]:
         latest = t.get("latest_experiment")
         if not latest:
             continue
-        wear_mm = float(latest["tip_recession_mm"])
         wear_limit = float(t.get("wear_limit_mm", 0.250))
+        wear_mm = max(
+            float(latest["tip_recession_mm"]),
+            (float(latest.get("wear_percentage", 0.0)) / 100.0) * wear_limit,
+        )
         rul_min = latest.get("rul_remaining_min")
         is_ind = latest.get("rul_method", "indicative-baseline") != "experimental-regression"
         rec = recommend_maintenance(
@@ -382,7 +385,18 @@ def api_analytics_summary(include_samples: bool = Query(True)) -> Dict[str, Any]
 
     total_exps = len(exps)
     total_tools = len(tools)
-    avg_wear = round(sum(float(e["tip_recession_mm"]) for e in exps) / total_exps, 4) if total_exps else 0.0
+    avg_wear = (
+        round(
+            sum(
+                max(float(e["tip_recession_mm"]), (float(e.get("wear_percentage", 0.0)) / 100.0) * 0.250)
+                for e in exps
+            )
+            / total_exps,
+            4,
+        )
+        if total_exps
+        else 0.0
+    )
 
     rul_vals = [float(e["rul_percentage"]) for e in exps if e.get("rul_percentage") is not None]
     avg_rul = round(sum(rul_vals) / len(rul_vals), 1) if rul_vals else None

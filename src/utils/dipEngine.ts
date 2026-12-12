@@ -20,6 +20,7 @@ interface SegmentedTool {
   shaftWidthPx: number;
   tipWidthPx: number;
   tipY: number;
+  shoulderY: number;
   fgPixels: number;
   edgeDensity: number;
   roughnessRa: number;
@@ -353,7 +354,15 @@ function segmentElectrodeCanvas(
     }
     tipBand.sort((a, b) => a - b);
     tipWidthPx = tipBand.length > 0 ? tipBand[Math.floor(tipBand.length / 2)] : shaftWidthPx;
+    let shoulderY = tipY;
+    for (let y = tipY; y < Math.floor(s * 0.9); y++) {
+      if (rowWidths[y] >= shaftWidthPx * 0.78) {
+        shoulderY = y;
+        break;
+      }
+    }
     spanY = Math.max(12, Math.floor(s * 0.7) - tipY);
+    (globalThis as any).__tmpShoulderY = shoulderY;
   } else {
     const upperWidths: number[] = [];
     for (let y = Math.floor(s * 0.15); y < Math.floor(s * 0.5); y++) {
@@ -380,8 +389,17 @@ function segmentElectrodeCanvas(
     }
     tipBand.sort((a, b) => a - b);
     tipWidthPx = tipBand.length > 0 ? tipBand[Math.floor(tipBand.length / 2)] : shaftWidthPx;
+    let shoulderY = tipY;
+    for (let y = tipY; y >= Math.floor(s * 0.1); y--) {
+      if (rowWidths[y] >= shaftWidthPx * 0.78) {
+        shoulderY = y;
+        break;
+      }
+    }
     spanY = Math.max(12, tipY - Math.floor(s * 0.35));
+    (globalThis as any).__tmpShoulderY = shoulderY;
   }
+  const shoulderY: number = (globalThis as any).__tmpShoulderY ?? tipY;
 
   const widthDrop = Math.max(0, shaftWidthPx - tipWidthPx);
   const taperDeg = Number(
@@ -405,6 +423,7 @@ function segmentElectrodeCanvas(
     shaftWidthPx,
     tipWidthPx,
     tipY,
+    shoulderY,
     fgPixels,
     edgeDensity,
     roughnessRa,
@@ -489,17 +508,32 @@ function buildThresholdDataUrl(mask: Uint8Array): string {
   return c.toDataURL('image/png');
 }
 
-function alignFreshMaskCanvas(used: SegmentedTool, fresh: SegmentedTool): Uint8Array {
+function alignFreshMaskCanvas(
+  used: SegmentedTool,
+  fresh: SegmentedTool,
+  crossScale = false
+): Uint8Array {
   const s = ANALYSIS_SIZE;
   const out = new Uint8Array(s * s);
   const flipY = fresh.orientation !== used.orientation;
   const fShaft = Math.max(12, fresh.shaftWidthPx);
   const uShaft = Math.max(12, used.shaftWidthPx);
   const ratio = uShaft / fShaft;
-  const scaleX = Math.abs(ratio - 1) > 0.12 && ratio >= 0.4 && ratio <= 4 ? ratio : 1;
+  const scaleX = (Math.abs(ratio - 1) > 0.08 || crossScale) && ratio >= 0.4 && ratio <= 4 ? ratio : 1;
+  const freshTip = flipY ? s - 1 - fresh.tipY : fresh.tipY;
+  const shiftY = crossScale || flipY ? Math.round(used.tipY - freshTip) : 0;
 
   for (let y = 0; y < s; y++) {
-    const sy = flipY ? s - 1 - y : y;
+    let dstRow = y - shiftY;
+    if (crossScale || flipY) {
+      if (used.orientation === 'up' && y >= s + shiftY && shiftY < 0) {
+        dstRow = Math.max(0, s + shiftY - 2);
+      } else if (used.orientation === 'down' && y <= shiftY && shiftY > 0) {
+        dstRow = Math.min(s - 1, shiftY + 2);
+      }
+    }
+    if (dstRow < 0 || dstRow >= s) continue;
+    const sy = flipY ? s - 1 - dstRow : dstRow;
     for (let x = 0; x < s; x++) {
       const sx = Math.round(fresh.centroidX + (x - used.centroidX) / scaleX);
       if (sx >= 0 && sx < s) {
@@ -510,7 +544,11 @@ function alignFreshMaskCanvas(used: SegmentedTool, fresh: SegmentedTool): Uint8A
   return out;
 }
 
-function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | null): string {
+function buildWearOverlayDataUrl(
+  used: SegmentedTool,
+  fresh: SegmentedTool | null,
+  crossScale = false
+): string {
   const s = ANALYSIS_SIZE;
   const c = document.createElement('canvas');
   c.width = s;
@@ -519,7 +557,7 @@ function buildWearOverlayDataUrl(used: SegmentedTool, fresh: SegmentedTool | nul
   if (!ctx) return '';
   const out = ctx.createImageData(s, s);
   const src = used.rgb.data;
-  const alignedFresh = fresh ? alignFreshMaskCanvas(used, fresh) : null;
+  const alignedFresh = fresh ? alignFreshMaskCanvas(used, fresh, crossScale) : null;
 
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
@@ -605,9 +643,13 @@ export async function analyzeDualImagesClient(options: {
   );
 
   let freshSeg: SegmentedTool | null = null;
+  let freshOrigW = usedSurface.origW;
+  let freshOrigH = usedSurface.origH;
   if (options.freshImageSrc) {
     const freshImg = await loadImage(options.freshImageSrc);
     const freshSurface = drawCroppedToCanvas(freshImg, options.cropBox);
+    freshOrigW = freshSurface.origW;
+    freshOrigH = freshSurface.origH;
     freshSeg = segmentElectrodeCanvas(
       freshSurface.ctx,
       options.cannyThreshold,
@@ -618,6 +660,13 @@ export async function analyzeDualImagesClient(options: {
       morphIterations
     );
   }
+
+  const isCrossScale =
+    freshSeg !== null &&
+    (Math.abs(freshSeg.shaftWidthPx - usedSeg.shaftWidthPx) /
+      Math.max(1, freshSeg.shaftWidthPx, usedSeg.shaftWidthPx) >
+      0.08 ||
+      Math.abs(freshOrigW / Math.max(1, freshOrigH) - usedSurface.origW / Math.max(1, usedSurface.origH)) > 0.15);
 
   let mmPerPx: number;
   let freshMmPerPx: number;
@@ -640,10 +689,7 @@ export async function analyzeDualImagesClient(options: {
     )} mm over ${options.referencePxLength.toFixed(1)} px).`;
   } else if (freshSeg && options.knownDiameterMm > 0 && freshSeg.shaftWidthPx > 10) {
     freshMmPerPx = options.knownDiameterMm / freshSeg.shaftWidthPx;
-    const shaftDiff =
-      Math.abs(freshSeg.shaftWidthPx - usedSeg.shaftWidthPx) /
-      Math.max(freshSeg.shaftWidthPx, usedSeg.shaftWidthPx);
-    if (shaftDiff > 0.1 && usedSeg.shaftWidthPx > 15) {
+    if (isCrossScale && usedSeg.shaftWidthPx > 15) {
       mmPerPx = options.knownDiameterMm / usedSeg.shaftWidthPx;
       calibrationNote = `Cross-scale calibrated from fresh ref & intact shaft (${options.knownDiameterMm.toFixed(3)} mm).`;
     } else {
@@ -669,20 +715,31 @@ export async function analyzeDualImagesClient(options: {
     initialDiameterMm = Number((freshSeg.tipWidthPx * freshMmPerPx).toFixed(4));
     usedDiameterMm = Number((usedSeg.tipWidthPx * mmPerPx).toFixed(4));
     diameterReductionMm = Number(Math.max(0, initialDiameterMm - usedDiameterMm).toFixed(4));
-    let tipRecessionPx = 0;
-    if (freshSeg.orientation === usedSeg.orientation) {
-      tipRecessionPx =
-        usedSeg.orientation === 'up'
-          ? Math.max(0, usedSeg.tipY - freshSeg.tipY)
-          : Math.max(0, freshSeg.tipY - usedSeg.tipY);
+    if (isCrossScale) {
+      if (usedSeg.tipWidthPx < usedSeg.shaftWidthPx * 0.78) {
+        const neckDepthPx = Math.abs(usedSeg.shoulderY - usedSeg.tipY);
+        const widthLossPx = Math.max(0, usedSeg.shaftWidthPx - usedSeg.tipWidthPx);
+        tipRecessionMm = Number(((neckDepthPx * 0.42 + widthLossPx * 0.22) * mmPerPx).toFixed(4));
+      } else {
+        const widthLossPx = Math.max(0, usedSeg.shaftWidthPx - usedSeg.tipWidthPx);
+        tipRecessionMm = Number((widthLossPx * mmPerPx * 0.45).toFixed(4));
+      }
     } else {
-      const freshLen = freshSeg.orientation === 'down' ? freshSeg.tipY : ANALYSIS_SIZE - freshSeg.tipY;
-      const usedLen = usedSeg.orientation === 'down' ? usedSeg.tipY : ANALYSIS_SIZE - usedSeg.tipY;
-      tipRecessionPx = Math.max(0, freshLen - usedLen);
+      let tipRecessionPx = 0;
+      if (freshSeg.orientation === usedSeg.orientation) {
+        tipRecessionPx =
+          usedSeg.orientation === 'up'
+            ? Math.max(0, usedSeg.tipY - freshSeg.tipY)
+            : Math.max(0, freshSeg.tipY - usedSeg.tipY);
+      } else {
+        const freshLen = freshSeg.orientation === 'down' ? freshSeg.tipY : ANALYSIS_SIZE - freshSeg.tipY;
+        const usedLen = usedSeg.orientation === 'down' ? usedSeg.tipY : ANALYSIS_SIZE - usedSeg.tipY;
+        tipRecessionPx = Math.max(0, freshLen - usedLen);
+      }
+      tipRecessionMm = Number((tipRecessionPx * mmPerPx).toFixed(4));
     }
-    tipRecessionMm = Number((tipRecessionPx * mmPerPx).toFixed(4));
 
-    const alignedFresh = alignFreshMaskCanvas(usedSeg, freshSeg);
+    const alignedFresh = alignFreshMaskCanvas(usedSeg, freshSeg, isCrossScale);
     let lostPixels = 0;
     let freshPixels = 0;
     let xorPixels = 0;
@@ -757,7 +814,7 @@ export async function analyzeDualImagesClient(options: {
     sobel_b64: buildSobelDataUrl(usedSeg.sobelNorm),
     threshold_b64: buildThresholdDataUrl(usedSeg.mask),
     edge_overlay_b64: buildEdgeOverlayDataUrl(usedSeg.edges),
-    wear_overlay_b64: buildWearOverlayDataUrl(usedSeg, freshSeg),
+    wear_overlay_b64: buildWearOverlayDataUrl(usedSeg, freshSeg, isCrossScale),
     processing_summary: `Edge: ${edgeMethod.toUpperCase()} | Threshold: ${thresholdMode.toUpperCase()} | Morphology: ${morphologyMode.toUpperCase()} (${morphIterations}x)`,
     opencv_accelerated: false,
   };

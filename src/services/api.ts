@@ -16,6 +16,7 @@ import { analyzeDualImagesClient } from '@/utils/dipEngine';
 import {
   buildBaselineClassification,
   estimateRulClient,
+  getEffectiveWearMm,
   getMaintenanceRecommendation,
 } from '@/utils/wearPhysics';
 
@@ -464,9 +465,10 @@ class EcdmApiClient {
       const latest = t.latest_experiment;
       if (!latest) continue;
       const isIndicative = latest.rul_method !== 'experimental-regression';
+      const measuredWearMm = getEffectiveWearMm(latest);
       const rec = getMaintenanceRecommendation(
         latest.ai_classification,
-        latest.tip_recession_mm,
+        measuredWearMm,
         latest.rul_remaining_min ?? null,
         t.wear_limit_mm,
         isIndicative
@@ -477,7 +479,7 @@ class EcdmApiClient {
         experiment_id: latest.experiment_id,
         experiment_date: latest.experiment_date,
         condition: latest.ai_classification,
-        measured_wear_mm: latest.tip_recession_mm,
+        measured_wear_mm: measuredWearMm,
         wear_percentage: latest.wear_percentage,
         rul_remaining_min: latest.rul_remaining_min,
         rul_percentage: latest.rul_percentage,
@@ -505,7 +507,7 @@ class EcdmApiClient {
     const exps = await this.listExperiments({ includeSamples });
     const tools = await this.listTools(includeSamples);
     const total = exps.length;
-    const avgWear = total > 0 ? Number((exps.reduce((s, e) => s + e.tip_recession_mm, 0) / total).toFixed(4)) : 0;
+    const avgWear = total > 0 ? Number((exps.reduce((s, e) => s + getEffectiveWearMm(e), 0) / total).toFixed(4)) : 0;
     const rulVals = exps.map((e) => e.rul_percentage).filter((v): v is number => v !== null && v !== undefined);
     const avgRul = rulVals.length > 0 ? Number((rulVals.reduce((s, v) => s + v, 0) / rulVals.length).toFixed(1)) : null;
 
