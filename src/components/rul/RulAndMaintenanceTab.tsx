@@ -26,7 +26,9 @@ export const RulAndMaintenanceTab: React.FC<RulAndMaintenanceTabProps> = ({
   onInspectToolPassport,
 }) => {
   const [selectedToolId, setSelectedToolId] = useState<string>(bundle.toolId);
-  const [currentWearMm, setCurrentWearMm] = useState<number>(bundle.vision?.tip_recession_mm ?? 0);
+  const [currentWearMm, setCurrentWearMm] = useState<number>(
+    bundle.rul?.current_wear_mm ?? bundle.vision?.effective_wear_mm ?? bundle.vision?.tip_recession_mm ?? 0
+  );
   const [wearLimitMm, setWearLimitMm] = useState<number>(0.25);
   const [params, setParams] = useState<ProcessParams>(bundle.params);
   const [initialDiameterMm, setInitialDiameterMm] = useState<number>(bundle.knownDiameterMm);
@@ -35,8 +37,10 @@ export const RulAndMaintenanceTab: React.FC<RulAndMaintenanceTabProps> = ({
   const [priorityFilter, setPriorityFilter] = useState<string>('All');
 
   useEffect(() => {
-    if (bundle.vision?.tip_recession_mm !== undefined) {
-      setCurrentWearMm(bundle.vision.tip_recession_mm);
+    const syncedWear =
+      bundle.rul?.current_wear_mm ?? bundle.vision?.effective_wear_mm ?? bundle.vision?.tip_recession_mm;
+    if (syncedWear !== undefined) {
+      setCurrentWearMm(syncedWear);
     }
     setParams(bundle.params);
     setSelectedToolId(bundle.toolId);
@@ -334,8 +338,10 @@ export const RulAndMaintenanceTab: React.FC<RulAndMaintenanceTabProps> = ({
                     <line x1="48" y1="175" x2="530" y2="175" stroke="rgba(255,255,255,0.2)" strokeWidth="1" />
                     <line x1="48" y1="20" x2="48" y2="175" stroke="rgba(255,255,255,0.2)" strokeWidth="1" />
                     {(() => {
+                      const dotWear = rulResult.current_wear_mm;
                       const maxT = rulResult.wear_progression[rulResult.wear_progression.length - 1]?.time_min || 60;
-                      const maxW = Math.max(rulResult.wear_limit_mm * 1.35, 0.3);
+                      const maxCurveW = rulResult.wear_progression.reduce((m, pt) => Math.max(m, pt.wear_mm), dotWear);
+                      const maxW = Math.max(rulResult.wear_limit_mm * 1.35, maxCurveW * 1.1, 0.3);
                       const yLimit = 175 - (rulResult.wear_limit_mm / maxW) * 145;
                       const poly = rulResult.wear_progression
                         .map((pt) => {
@@ -344,15 +350,17 @@ export const RulAndMaintenanceTab: React.FC<RulAndMaintenanceTabProps> = ({
                           return `${x},${y}`;
                         })
                         .join(' ');
-                      const curX = 48 + (params.machiningTime / maxT) * 482;
-                      const curY = 175 - (Math.min(maxW, currentWearMm) / maxW) * 145;
+                      const curX = Math.min(530, Math.max(48, 48 + (params.machiningTime / maxT) * 482));
+                      const curY = 175 - (Math.min(maxW, dotWear) / maxW) * 145;
 
                       return (
                         <>
                           <line x1="48" y1={yLimit} x2="530" y2={yLimit} stroke="#ef4444" strokeDasharray="5,4" strokeWidth="1.2" />
                           <text x="533" y={yLimit + 3} fill="#ef4444" fontSize="8.5" fontFamily="monospace">Limit</text>
                           <polyline fill="none" stroke="#52a8ff" strokeWidth="2.2" points={poly} />
-                          <circle cx={curX} cy={curY} r="5.5" fill={getWearColor(rulResult.wear_category)} stroke="#fff" strokeWidth="1.5" />
+                          <circle cx={curX} cy={curY} r="5.5" fill={getWearColor(rulResult.wear_category)} stroke="#fff" strokeWidth="1.5">
+                            <title>{`Current: ${dotWear.toFixed(3)} mm @ ${params.machiningTime} min`}</title>
+                          </circle>
                           <text x="8" y="178" fill="#9ca3af" fontSize="8.5" fontFamily="monospace">0.00</text>
                           <text x="8" y="26" fill="#9ca3af" fontSize="8.5" fontFamily="monospace">{maxW.toFixed(2)}</text>
                           <text x="48" y="194" fill="#9ca3af" fontSize="8.5" fontFamily="monospace">0 min</text>

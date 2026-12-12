@@ -188,20 +188,28 @@ export function estimateRulClient(
   const estCycles = Math.floor(remainingMin / Math.max(5, params.machiningTime >= 5 ? params.machiningTime : 10));
 
   const horizonEnd = Math.max(60, params.machiningTime + remainingMin + 10);
-  const progression: WearProgressionPoint[] = [];
+  const timeTicks = new Set<number>();
   for (let i = 0; i <= 10; i++) {
-    const tFuture = Number(((horizonEnd / 10) * i).toFixed(1));
-    const wEst =
-      tFuture <= params.machiningTime
-        ? params.machiningTime > 0
-          ? (currentWearMm / params.machiningTime) * tFuture
-          : 0
-        : currentWearMm + wearRatePerMin * (tFuture - params.machiningTime);
-    progression.push({
-      time_min: tFuture,
-      wear_mm: Number(Math.min(wearLimitMm * 1.4, wEst).toFixed(4)),
-    });
+    timeTicks.add(Number(((horizonEnd / 10) * i).toFixed(1)));
   }
+  if (params.machiningTime > 0 && params.machiningTime <= horizonEnd) {
+    timeTicks.add(Number(params.machiningTime.toFixed(1)));
+  }
+  const maxCeiling = Math.max(wearLimitMm * 1.4, currentWearMm * 1.12);
+  const progression: WearProgressionPoint[] = Array.from(timeTicks)
+    .sort((a, b) => a - b)
+    .map((tFuture) => {
+      const wEst =
+        tFuture <= params.machiningTime
+          ? params.machiningTime > 0
+            ? (currentWearMm / params.machiningTime) * tFuture
+            : 0
+          : currentWearMm + wearRatePerMin * (tFuture - params.machiningTime);
+      return {
+        time_min: tFuture,
+        wear_mm: Number(Math.min(maxCeiling, wEst).toFixed(4)),
+      };
+    });
 
   const category = classifyWearCategory(currentWearMm, wearLimitMm);
   const maint = getMaintenanceRecommendation(category, currentWearMm, remainingMin, wearLimitMm, isIndicative);

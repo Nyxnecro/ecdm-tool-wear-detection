@@ -376,8 +376,11 @@ class ECDMToolWearModel:
 
         horizon_end = max(60.0, machining_duration_min + remaining_min + 10.0)
         steps = 10
-        for i in range(steps + 1):
-            t_future = round((horizon_end / steps) * i, 1)
+        time_ticks = {round((horizon_end / steps) * i, 1) for i in range(steps + 1)}
+        if 0.0 < machining_duration_min <= horizon_end:
+            time_ticks.add(round(float(machining_duration_min), 1))
+        max_ceiling = max(wear_limit_mm * 1.4, current_wear_mm * 1.12)
+        for t_future in sorted(time_ticks):
             if t_future <= machining_duration_min:
                 w_est = (current_wear_mm / max(1.0, machining_duration_min)) * t_future if machining_duration_min > 0 else 0.0
             else:
@@ -385,7 +388,7 @@ class ECDMToolWearModel:
             progression.append(
                 {
                     "time_min": t_future,
-                    "wear_mm": round(float(min(wear_limit_mm * 1.4, w_est)), 4),
+                    "wear_mm": round(float(min(max_ceiling, w_est)), 4),
                 }
             )
 
